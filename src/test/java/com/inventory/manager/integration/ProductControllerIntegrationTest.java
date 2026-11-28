@@ -9,12 +9,16 @@ import org.springframework.http.MediaType;
 
 import java.math.BigDecimal;
 
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -189,5 +193,22 @@ class ProductControllerIntegrationTest extends AbstractIntegrationTest {
         mockMvc.perform(delete("/api/products/{id}", product.getId())
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void exportProductsCsv_returnsFilteredCsvAttachment() throws Exception {
+        String userToken = registerAndGetToken("csv_prod_user", "csv_prod@example.com", "password123");
+        Category electronics = categoryRepository.save(new Category(null, "Electronics", "Devices"));
+        productRepository.save(new Product(null, "Gaming Mouse", "SKU-GM-1", new BigDecimal("49.99"), 20, null, electronics));
+        productRepository.save(new Product(null, "Desk Lamp", "SKU-DL-1", new BigDecimal("25.00"), 12, null, electronics));
+
+        mockMvc.perform(get("/api/products/export")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken)
+                        .param("name", "Mouse"))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.CONTENT_DISPOSITION, containsString("products.csv")))
+                .andExpect(content().contentTypeCompatibleWith("text/csv"))
+                .andExpect(content().string(containsString("SKU-GM-1")))
+                .andExpect(content().string(not(containsString("SKU-DL-1"))));
     }
 }

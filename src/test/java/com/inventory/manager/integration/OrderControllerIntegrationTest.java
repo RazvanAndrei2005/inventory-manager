@@ -11,13 +11,17 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -155,5 +159,71 @@ class OrderControllerIntegrationTest extends AbstractIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new OrderRequestDto(List.of(new OrderItemRequestDto(book.getId(), 5))))))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void exportOrdersCsvAndOrderPdfs_workAndEnforceOwnership() throws Exception {
+        String userToken = registerAndGetToken("buyer_doc", "buyer_doc@example.com", "password123");
+        String otherToken = registerAndGetToken("other_doc", "other_doc@example.com", "password123");
+        String managerToken = loginAndGetToken("manager", "manager123");
+
+        Category category = categoryRepository.save(new Category(null, "Hardware", "Devices"));
+        Product monitor = productRepository.save(new Product(null, "Monitor", "SKU-DOC-1", new BigDecimal("200.00"), 10, null, category));
+
+        String createBody = mockMvc.perform(post("/api/orders")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new OrderRequestDto(List.of(new OrderItemRequestDto(monitor.getId(), 2))))))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        Long orderId = objectMapper.readTree(createBody).get("id").asLong();
+
+        // User cannot export scope=all -> 403
+        mockMvc.perform(get("/api/orders/export")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken)
+                        .param("scope", "all"))
+                .andExpect(status().isForbidden());
+
+        // User exports own orders CSV -> 200
+        mockMvc.perform(get("/api/orders/export")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.CONTENT_DISPOSITION, containsString("orders.csv")))
+                .andExpect(content().contentTypeCompatibleWith("text/csv"))
+                .andExpect(content().string(containsString("SKU-DOC-1 x2")));
+
+        // Manager exports scope=all -> 200
+        mockMvc.perform(get("/api/orders/export")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + managerToken)
+                        .param("scope", "all"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("buyer_doc")));
+
+        // Other user cannot download invoice or packing slip -> 403
+        mockMvc.perform(get("/api/orders/{id}/invoice", orderId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + otherToken))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/orders/{id}/packing-slip", orderId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + otherToken))
+                .andExpect(status().isForbidden());
+
+        // Owner downloads invoice PDF -> 200 %PDF-
+        byte[] invoiceBytes = mockMvc.perform(get("/api/orders/{id}/invoice", orderId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.CONTENT_DISPOSITION, containsString("order-" + orderId + "-invoice.pdf")))
+                .andExpect(content().contentType(MediaType.APPLICATION_PDF))
+                .andReturn().getResponse().getContentAsByteArray();
+        assertThat(new String(invoiceBytes, 0, 5, StandardCharsets.US_ASCII)).isEqualTo("%PDF-");
+
+        // Manager downloads packing slip PDF -> 200 %PDF-
+        byte[] slipBytes = mockMvc.perform(get("/api/orders/{id}/packing-slip", orderId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + managerToken))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.CONTENT_DISPOSITION, containsString("order-" + orderId + "-packing-slip.pdf")))
+                .andExpect(content().contentType(MediaType.APPLICATION_PDF))
+                .andReturn().getResponse().getContentAsByteArray();
+        assertThat(new String(slipBytes, 0, 5, StandardCharsets.US_ASCII)).isEqualTo("%PDF-");
     }
 }

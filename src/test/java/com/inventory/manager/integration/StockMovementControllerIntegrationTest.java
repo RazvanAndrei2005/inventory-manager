@@ -14,11 +14,14 @@ import java.math.BigDecimal;
 import java.time.Instant;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -159,5 +162,32 @@ class StockMovementControllerIntegrationTest extends AbstractIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(missingProduct)))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void exportStockMovementsCsv_enforcesRoleAndReturnsFilteredCsv() throws Exception {
+        String userToken = registerAndGetToken("sm_csv_user", "sm_csv@example.com", "password123");
+        String managerToken = loginAndGetToken("manager", "manager123");
+        Category category = categoryRepository.save(new Category(null, "Tools", "Hardware"));
+        Product product = productRepository.save(new Product(null, "Hammer", "SKU-HM-1", new BigDecimal("19.99"), 10, null, category));
+
+        mockMvc.perform(post("/api/stock-movements/adjustments")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + managerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new StockAdjustmentRequestDto(product.getId(), 5, "Count audit"))))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(get("/api/stock-movements/export")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/stock-movements/export")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + managerToken)
+                        .param("productId", product.getId().toString()))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.CONTENT_DISPOSITION, containsString("stock-movements.csv")))
+                .andExpect(content().contentTypeCompatibleWith("text/csv"))
+                .andExpect(content().string(containsString("SKU-HM-1")))
+                .andExpect(content().string(containsString("Count audit")));
     }
 }
