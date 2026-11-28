@@ -57,6 +57,7 @@ flowchart LR
 * **Product Management**: Full CRUD, restocking endpoint (rejects quantities `<= 0`), and low-stock queries.
 * **Stock Movements & Audit Log**: Automatically records `INITIAL_STOCK`, `RESTOCK`, `SALE`, and `ADJUSTMENT` movements on product/order changes, plus manual adjustments via `POST /api/stock-movements/adjustments` and filtered history queries (`GET /api/stock-movements`).
 * **Order Management**: Create orders with automatic stock deduction and purchase-time price capture, enforce the status flow (`PENDING` → `CONFIRMED` → `SHIPPED` → `DELIVERED`, or `CANCELLED`), and restore stock on cancellation.
+* **CSV & PDF Exports / Invoices**: Download filtered CSV reports (`products.csv`, `stock-movements.csv`, `orders.csv`) with RFC-4180 escaping and spreadsheet formula neutralization, or generate OpenPDF invoices (`order-{id}-invoice.pdf`) and packing slips (`order-{id}-packing-slip.pdf`) per order.
 * **Dynamic Filtering**: Filter products by name, SKU, price range, category, and stock range using JPA Specifications.
 * **Pagination & Sorting**: Paginated responses via `Pageable`, integrated with Swagger through `@ParameterObject`.
 * **N+1 Prevention**: `@EntityGraph` on product queries.
@@ -78,10 +79,11 @@ Layered architecture under `com.inventory.manager`:
 | `entity` | `User`, `Product`, `Category`, `Role`, `StockMovement`, `StockMovementType`, `Order`, `OrderItem`, `OrderStatus`, `RefreshToken` |
 | `repository` | `UserRepository`, `ProductRepository`, `CategoryRepository`, `StockMovementRepository`, `OrderRepository`, `OrderItemRepository`, `RefreshTokenRepository` |
 | `dto` | Request/response DTOs for all resources |
-| `service` | `AuthService`, `RefreshTokenService`, `UserService`, `AdminService`, `ProductService`, `CategoryService`, `StockMovementService`, `OrderService` |
+| `service` | `AuthService`, `RefreshTokenService`, `UserService`, `AdminService`, `ProductService`, `CategoryService`, `StockMovementService`, `OrderService`, `OrderPdfService` |
 | `controller` | `AuthController`, `UserController`, `AdminController`, `ProductController`, `CategoryController`, `StockMovementController`, `OrderController`, `HealthController` |
 | `security` | `SecurityConfig`, `JwtTokenProvider`, `JwtAuthenticationFilter`, `AuthRateLimitFilter`, `CustomUserDetails`, entry point & access denied handlers |
 | `specification` | `ProductSpecification`, `StockMovementSpecification` (dynamic filtering) |
+| `util` | `CsvExportUtil`, `ExportResponseUtil` (CSV formatting & attachment response helpers) |
 | `exception` | `GlobalExceptionHandler`, custom exceptions, `ErrorResponseDto` |
 | `config` | `DataSeeder`, `OpenApiConfig`, `CorsConfig`, `NeonDatasourceEnvironmentPostProcessor` |
 
@@ -228,6 +230,7 @@ All routes require a valid JWT except `/api/auth/**` and Swagger UI (`/v3/api-do
 | --- | --- | --- |
 | `POST` | `/api/products` | Create a product with an associated category (`ADMIN` / `MANAGER`) |
 | `GET` | `/api/products` | Get all products (paginated, sorted, and filterable) |
+| `GET` | `/api/products/export` | Export filtered products as `products.csv` |
 | `GET` | `/api/products/{id}` | Get product by ID |
 | `GET` | `/api/products/category/{categoryId}` | Get products by category (paginated) |
 | `GET` | `/api/products/low-stock` | Retrieve products at or below a stock threshold (`threshold`, default `5`) |
@@ -242,6 +245,7 @@ All routes require a valid JWT except `/api/auth/**` and Swagger UI (`/v3/api-do
 | Method | Endpoint | Description |
 | --- | --- | --- |
 | `GET` | `/api/stock-movements` | List stock movements (paginated, sorted by `createdAt` DESC, filterable) |
+| `GET` | `/api/stock-movements/export` | Export filtered stock movements as `stock-movements.csv` |
 | `POST` | `/api/stock-movements/adjustments` | Record a manual stock adjustment (`productId`, `quantityChange`, `reason`) |
 
 **Query parameters for `GET /api/stock-movements`:** `productId`, `type` (`INITIAL_STOCK`, `RESTOCK`, `ADJUSTMENT`, `SALE`), `createdById`, `from` (ISO-8601 instant), `to` (ISO-8601 instant), plus standard `page`, `size`, and `sort`.
@@ -253,7 +257,10 @@ All routes require a valid JWT except `/api/auth/**` and Swagger UI (`/v3/api-do
 | `POST` | `/api/orders` | Create an order (deducts stock, captures unit prices, records `SALE` movements) |
 | `GET` | `/api/orders/my` | List the authenticated user's orders (paginated, optional `status` filter) |
 | `GET` | `/api/orders` | List all orders (`ADMIN` / `MANAGER`, paginated, optional `status` filter) |
+| `GET` | `/api/orders/export` | Export orders as `orders.csv` (`scope=my\|all`, optional `status`) |
 | `GET` | `/api/orders/{id}` | Get order by ID (owner or `ADMIN` / `MANAGER`) |
+| `GET` | `/api/orders/{id}/invoice` | Download PDF invoice (`order-{id}-invoice.pdf`; owner or `ADMIN` / `MANAGER`) |
+| `GET` | `/api/orders/{id}/packing-slip` | Download PDF packing slip (`order-{id}-packing-slip.pdf`; owner or `ADMIN` / `MANAGER`) |
 | `PATCH` | `/api/orders/{id}/status` | Advance order status (`ADMIN` / `MANAGER`; rejects invalid transitions) |
 | `POST` | `/api/orders/{id}/cancel` | Cancel a `PENDING` or `CONFIRMED` order (owner or `ADMIN` / `MANAGER`; restores stock) |
 
@@ -288,6 +295,7 @@ All errors return a consistent `ErrorResponseDto` structure:
 | Stock movements | ✅ Done |
 | Orders | ✅ Done |
 | Refresh tokens | ✅ Done |
+| CSV & PDF export (reports, invoices, packing slips) | ✅ Done |
 
 ---
 
@@ -296,7 +304,7 @@ All errors return a consistent `ErrorResponseDto` structure:
 In order of priority:
 
 1. **Frontend** – Next.js client
-2. **Extras** – Redis caching, mail alerts, CSV/PDF export, image upload
+2. **Extras** – Redis caching, mail alerts, image upload
 3. **Deployment** – containerized app and cloud deployment
 
 ---
