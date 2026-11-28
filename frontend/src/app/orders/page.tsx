@@ -1,10 +1,10 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Ban, CheckCircle2, Plus, Trash2, X } from "lucide-react";
+import { Ban, CheckCircle2, Download, FileText, Plus, Trash2, X } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/context/AuthContext";
-import { ApiError, apiFetch } from "@/lib/api";
+import { ApiError, apiFetch, downloadFile } from "@/lib/api";
 import type { Order, OrderStatus, PageResponse, Product } from "@/types/api";
 
 const NEXT_STATUS: Partial<Record<OrderStatus, OrderStatus>> = {
@@ -34,6 +34,7 @@ export default function OrdersPage() {
   const [orders, setOrders] = useState<PageResponse<Order> | null>(null);
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
+  const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const [modalOpen, setModalOpen] = useState(false);
@@ -113,6 +114,25 @@ export default function OrdersPage() {
     }
   };
 
+  const handleDownload = async (key: string, path: string, fallbackFilename: string) => {
+    setError(null);
+    setDownloadingKey(key);
+    try {
+      await downloadFile(path, fallbackFilename);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : `Failed to download ${fallbackFilename}`);
+    } finally {
+      setDownloadingKey(null);
+    }
+  };
+
+  const handleExportCsv = () => {
+    const effectiveScope = scope === "all" && isManagerOrAdmin ? "all" : "my";
+    const params = new URLSearchParams({ scope: effectiveScope, sort: "createdAt,desc" });
+    if (statusFilter) params.set("status", statusFilter);
+    void handleDownload("csv", `/api/orders/export?${params.toString()}`, "orders.csv");
+  };
+
   const estimatedTotal = draftItems.reduce((sum, item) => {
     const product = products.find((p) => String(p.id) === item.productId);
     const qty = Number(item.quantity) || 0;
@@ -129,16 +149,26 @@ export default function OrdersPage() {
               Place orders with automatic stock deduction, price lock, and status workflow.
             </p>
           </div>
-          <button
-            onClick={() => {
-              setDraftItems([{ productId: products[0] ? String(products[0].id) : "", quantity: "1" }]);
-              setModalOpen(true);
-            }}
-            className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 px-4 py-2 text-sm font-semibold text-white transition cursor-pointer"
-          >
-            <Plus className="h-4 w-4" />
-            Place Order
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={handleExportCsv}
+              disabled={downloadingKey === "csv"}
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 px-3.5 py-2 text-sm font-semibold text-slate-200 transition cursor-pointer disabled:opacity-50"
+            >
+              <Download className="h-4 w-4" />
+              {downloadingKey === "csv" ? "Exporting..." : "Export CSV"}
+            </button>
+            <button
+              onClick={() => {
+                setDraftItems([{ productId: products[0] ? String(products[0].id) : "", quantity: "1" }]);
+                setModalOpen(true);
+              }}
+              className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 px-4 py-2 text-sm font-semibold text-white transition cursor-pointer"
+            >
+              <Plus className="h-4 w-4" />
+              Place Order
+            </button>
+          </div>
         </div>
 
         {error && (
@@ -224,10 +254,38 @@ export default function OrdersPage() {
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="text-sm font-bold text-white mr-2">
                         ${order.totalAmount.toFixed(2)}
                       </span>
+                      <button
+                        onClick={() =>
+                          void handleDownload(
+                            `invoice-${order.id}`,
+                            `/api/orders/${order.id}/invoice`,
+                            `order-${order.id}-invoice.pdf`
+                          )
+                        }
+                        disabled={downloadingKey === `invoice-${order.id}`}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-700 bg-slate-800/80 hover:bg-slate-800 text-slate-200 cursor-pointer disabled:opacity-50"
+                      >
+                        <FileText className="h-3.5 w-3.5" />
+                        {downloadingKey === `invoice-${order.id}` ? "Downloading..." : "Invoice PDF"}
+                      </button>
+                      <button
+                        onClick={() =>
+                          void handleDownload(
+                            `packing-${order.id}`,
+                            `/api/orders/${order.id}/packing-slip`,
+                            `order-${order.id}-packing-slip.pdf`
+                          )
+                        }
+                        disabled={downloadingKey === `packing-${order.id}`}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-700 bg-slate-800/80 hover:bg-slate-800 text-slate-200 cursor-pointer disabled:opacity-50"
+                      >
+                        <FileText className="h-3.5 w-3.5" />
+                        {downloadingKey === `packing-${order.id}` ? "Downloading..." : "Packing Slip"}
+                      </button>
                       {isManagerOrAdmin && nextStatus && (
                         <button
                           onClick={() => void handleAdvanceStatus(order, nextStatus)}

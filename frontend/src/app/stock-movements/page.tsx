@@ -1,10 +1,10 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Plus, X } from "lucide-react";
+import { Download, Plus, X } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/context/AuthContext";
-import { ApiError, apiFetch } from "@/lib/api";
+import { ApiError, apiFetch, downloadFile } from "@/lib/api";
 import type { PageResponse, Product, StockMovement, StockMovementType } from "@/types/api";
 
 const TYPE_STYLES: Record<StockMovementType, string> = {
@@ -22,6 +22,7 @@ export default function StockMovementsPage() {
   const [productId, setProductId] = useState("");
   const [type, setType] = useState("");
   const [loading, setLoading] = useState(true);
+  const [exporting, setExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const [modalOpen, setModalOpen] = useState(false);
@@ -30,14 +31,21 @@ export default function StockMovementsPage() {
   const [adjReason, setAdjReason] = useState("");
   const [saving, setSaving] = useState(false);
 
+  const buildFilterParams = useCallback(() => {
+    const params = new URLSearchParams({ sort: "createdAt,desc" });
+    if (productId) params.set("productId", productId);
+    if (type) params.set("type", type);
+    return params;
+  }, [productId, type]);
+
   const load = useCallback(async () => {
     if (!isManagerOrAdmin) return;
     setLoading(true);
     setError(null);
     try {
-      const params = new URLSearchParams({ page: String(page), size: "15", sort: "createdAt,desc" });
-      if (productId) params.set("productId", productId);
-      if (type) params.set("type", type);
+      const params = buildFilterParams();
+      params.set("page", String(page));
+      params.set("size", "15");
       const res = await apiFetch<PageResponse<StockMovement>>(`/api/stock-movements?${params.toString()}`);
       setData(res);
     } catch (err) {
@@ -45,7 +53,22 @@ export default function StockMovementsPage() {
     } finally {
       setLoading(false);
     }
-  }, [isManagerOrAdmin, page, productId, type]);
+  }, [isManagerOrAdmin, buildFilterParams, page]);
+
+  const handleExportCsv = async () => {
+    setError(null);
+    setExporting(true);
+    try {
+      await downloadFile(
+        `/api/stock-movements/export?${buildFilterParams().toString()}`,
+        "stock-movements.csv"
+      );
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to export stock movements CSV");
+    } finally {
+      setExporting(false);
+    }
+  };
 
   useEffect(() => {
     void load();
@@ -93,18 +116,28 @@ export default function StockMovementsPage() {
               <h1 className="text-2xl font-bold text-white">Stock Movements</h1>
               <p className="text-sm text-slate-400">Audit trail of every stock change across all products.</p>
             </div>
-            <button
-              onClick={() => {
-                setAdjProductId(products[0] ? String(products[0].id) : "");
-                setAdjChange("-1");
-                setAdjReason("");
-                setModalOpen(true);
-              }}
-              className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 px-4 py-2 text-sm font-semibold text-white transition cursor-pointer"
-            >
-              <Plus className="h-4 w-4" />
-              Manual Adjustment
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                onClick={() => void handleExportCsv()}
+                disabled={exporting}
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 px-3.5 py-2 text-sm font-semibold text-slate-200 transition cursor-pointer disabled:opacity-50"
+              >
+                <Download className="h-4 w-4" />
+                {exporting ? "Exporting..." : "Export CSV"}
+              </button>
+              <button
+                onClick={() => {
+                  setAdjProductId(products[0] ? String(products[0].id) : "");
+                  setAdjChange("-1");
+                  setAdjReason("");
+                  setModalOpen(true);
+                }}
+                className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 px-4 py-2 text-sm font-semibold text-white transition cursor-pointer"
+              >
+                <Plus className="h-4 w-4" />
+                Manual Adjustment
+              </button>
+            </div>
           </div>
 
           {error && (

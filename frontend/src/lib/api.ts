@@ -88,10 +88,10 @@ async function parseErrorMessage(res: Response): Promise<string> {
   return `Request failed with status ${res.status}`;
 }
 
-export async function apiFetch<T>(
+async function fetchWithAuth(
   path: string,
   options: RequestInit & { skipAuth?: boolean } = {}
-): Promise<T> {
+): Promise<Response> {
   const { skipAuth = false, headers: customHeaders, ...rest } = options;
 
   const buildHeaders = (token: string | null): HeadersInit => ({
@@ -121,6 +121,15 @@ export async function apiFetch<T>(
     throw new ApiError(res.status, msg);
   }
 
+  return res;
+}
+
+export async function apiFetch<T>(
+  path: string,
+  options: RequestInit & { skipAuth?: boolean } = {}
+): Promise<T> {
+  const res = await fetchWithAuth(path, options);
+
   if (res.status === 204) {
     return undefined as T;
   }
@@ -130,4 +139,25 @@ export async function apiFetch<T>(
     return (await res.json()) as T;
   }
   return (await res.text()) as unknown as T;
+}
+
+function extractFilename(res: Response, fallbackFilename: string): string {
+  const disposition = res.headers.get("content-disposition");
+  if (!disposition) return fallbackFilename;
+  const match = /filename\*?=(?:UTF-8'')?"?([^";\n]+)"?/i.exec(disposition);
+  return match?.[1] ? decodeURIComponent(match[1].trim()) : fallbackFilename;
+}
+
+export async function downloadFile(path: string, fallbackFilename: string): Promise<void> {
+  const res = await fetchWithAuth(path, { method: "GET" });
+  const blob = await res.blob();
+  const filename = extractFilename(res, fallbackFilename);
+  const url = window.URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => window.URL.revokeObjectURL(url), 1000);
 }

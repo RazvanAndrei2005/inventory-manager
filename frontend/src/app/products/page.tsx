@@ -1,10 +1,10 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { PackagePlus, Pencil, Plus, Search, Trash2, X } from "lucide-react";
+import { Download, PackagePlus, Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/context/AuthContext";
-import { ApiError, apiFetch } from "@/lib/api";
+import { ApiError, apiFetch, downloadFile } from "@/lib/api";
 import type { Category, PageResponse, Product } from "@/types/api";
 
 export default function ProductsPage() {
@@ -18,6 +18,7 @@ export default function ProductsPage() {
   const [minPrice, setMinPrice] = useState("");
   const [maxPrice, setMaxPrice] = useState("");
   const [loading, setLoading] = useState(true);
+  const [exporting, setExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // Create / Edit modal state
@@ -34,16 +35,23 @@ export default function ProductsPage() {
   const [restockTarget, setRestockTarget] = useState<Product | null>(null);
   const [restockQty, setRestockQty] = useState("10");
 
+  const buildFilterParams = useCallback(() => {
+    const params = new URLSearchParams({ sort: "id,asc" });
+    if (name.trim()) params.set("name", name.trim());
+    if (sku.trim()) params.set("sku", sku.trim());
+    if (categoryId) params.set("categoryId", categoryId);
+    if (minPrice) params.set("minPrice", minPrice);
+    if (maxPrice) params.set("maxPrice", maxPrice);
+    return params;
+  }, [name, sku, categoryId, minPrice, maxPrice]);
+
   const loadProducts = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const params = new URLSearchParams({ page: String(page), size: "10", sort: "id,asc" });
-      if (name.trim()) params.set("name", name.trim());
-      if (sku.trim()) params.set("sku", sku.trim());
-      if (categoryId) params.set("categoryId", categoryId);
-      if (minPrice) params.set("minPrice", minPrice);
-      if (maxPrice) params.set("maxPrice", maxPrice);
+      const params = buildFilterParams();
+      params.set("page", String(page));
+      params.set("size", "10");
       const data = await apiFetch<PageResponse<Product>>(`/api/products?${params.toString()}`);
       setProducts(data);
     } catch (err) {
@@ -51,7 +59,19 @@ export default function ProductsPage() {
     } finally {
       setLoading(false);
     }
-  }, [page, name, sku, categoryId, minPrice, maxPrice]);
+  }, [buildFilterParams, page]);
+
+  const handleExportCsv = async () => {
+    setError(null);
+    setExporting(true);
+    try {
+      await downloadFile(`/api/products/export?${buildFilterParams().toString()}`, "products.csv");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to export products CSV");
+    } finally {
+      setExporting(false);
+    }
+  };
 
   useEffect(() => {
     void loadProducts();
@@ -144,15 +164,25 @@ export default function ProductsPage() {
             <h1 className="text-2xl font-bold text-white">Products</h1>
             <p className="text-sm text-slate-400">Filter, manage, and restock inventory items.</p>
           </div>
-          {isManagerOrAdmin && (
+          <div className="flex flex-wrap items-center gap-2">
             <button
-              onClick={openCreate}
-              className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 px-4 py-2 text-sm font-semibold text-white transition cursor-pointer"
+              onClick={() => void handleExportCsv()}
+              disabled={exporting}
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 px-3.5 py-2 text-sm font-semibold text-slate-200 transition cursor-pointer disabled:opacity-50"
             >
-              <Plus className="h-4 w-4" />
-              New Product
+              <Download className="h-4 w-4" />
+              {exporting ? "Exporting..." : "Export CSV"}
             </button>
-          )}
+            {isManagerOrAdmin && (
+              <button
+                onClick={openCreate}
+                className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 px-4 py-2 text-sm font-semibold text-white transition cursor-pointer"
+              >
+                <Plus className="h-4 w-4" />
+                New Product
+              </button>
+            )}
+          </div>
         </div>
 
         {error && (
