@@ -3,6 +3,7 @@ package com.inventory.manager.controller;
 import com.inventory.manager.dto.ProductRequestDto;
 import com.inventory.manager.dto.ProductResponseDto;
 import com.inventory.manager.service.ProductService;
+import com.inventory.manager.util.ExportResponseUtil;
 import jakarta.validation.Valid;
 import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.data.domain.Page;
@@ -54,6 +55,20 @@ public class ProductController {
     public ResponseEntity<List<ProductResponseDto>> getLowStockProducts(@RequestParam(defaultValue = "5") Integer threshold) {
         List<ProductResponseDto> list = productService.getLowStockProducts(threshold);
         return ResponseEntity.ok(list);
+    }
+
+    @GetMapping("/export")
+    @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER', 'USER')")
+    public ResponseEntity<byte[]> exportProductsCsv(
+            @RequestParam(required = false) String name,
+            @RequestParam(required = false) String sku,
+            @RequestParam(required = false) BigDecimal minPrice,
+            @RequestParam(required = false) BigDecimal maxPrice,
+            @RequestParam(required = false) Long categoryId,
+            @RequestParam(required = false) Integer minStock,
+            @RequestParam(required = false) Integer maxStock) {
+        String csv = productService.exportProductsCsv(name, sku, minPrice, maxPrice, categoryId, minStock, maxStock);
+        return ExportResponseUtil.csvAttachment(csv, "products.csv");
     }
 
     @GetMapping("/{id}")

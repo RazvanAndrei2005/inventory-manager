@@ -5,7 +5,9 @@ import com.inventory.manager.dto.OrderResponseDto;
 import com.inventory.manager.dto.UpdateOrderStatusDto;
 import com.inventory.manager.entity.OrderStatus;
 import com.inventory.manager.security.CustomUserDetails;
+import com.inventory.manager.service.OrderPdfService;
 import com.inventory.manager.service.OrderService;
+import com.inventory.manager.util.ExportResponseUtil;
 import jakarta.validation.Valid;
 import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.data.domain.Page;
@@ -14,6 +16,7 @@ import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
@@ -23,9 +26,11 @@ import org.springframework.web.bind.annotation.*;
 public class OrderController {
 
     private final OrderService orderService;
+    private final OrderPdfService orderPdfService;
 
-    public OrderController(OrderService orderService) {
+    public OrderController(OrderService orderService, OrderPdfService orderPdfService) {
         this.orderService = orderService;
+        this.orderPdfService = orderPdfService;
     }
 
     @PostMapping
@@ -54,6 +59,20 @@ public class OrderController {
         return ResponseEntity.ok(orderService.getAllOrders(status, pageable));
     }
 
+    @GetMapping("/export")
+    @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER', 'USER')")
+    public ResponseEntity<byte[]> exportOrdersCsv(
+            @AuthenticationPrincipal CustomUserDetails currentUser,
+            @RequestParam(defaultValue = "my") String scope,
+            @RequestParam(required = false) OrderStatus status) {
+        boolean allOrders = "all".equalsIgnoreCase(scope);
+        if (allOrders && !hasPrivilegedRole(currentUser)) {
+            throw new AccessDeniedException("Only ADMIN or MANAGER can export all orders");
+        }
+        String csv = orderService.exportOrdersCsv(currentUser.getId(), allOrders, status);
+        return ExportResponseUtil.csvAttachment(csv, "orders.csv");
+    }
+
     @GetMapping("/{id}")
     @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER', 'USER')")
     public ResponseEntity<OrderResponseDto> getOrderById(
@@ -61,6 +80,26 @@ public class OrderController {
             @PathVariable Long id) {
         boolean isPrivileged = hasPrivilegedRole(currentUser);
         return ResponseEntity.ok(orderService.getOrderById(id, currentUser.getId(), isPrivileged));
+    }
+
+    @GetMapping("/{id}/invoice")
+    @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER', 'USER')")
+    public ResponseEntity<byte[]> downloadInvoice(
+            @AuthenticationPrincipal CustomUserDetails currentUser,
+            @PathVariable Long id) {
+        OrderResponseDto order = orderService.getOrderById(id, currentUser.getId(), hasPrivilegedRole(currentUser));
+        byte[] pdf = orderPdfService.generateInvoice(order);
+        return ExportResponseUtil.pdfAttachment(pdf, "order-" + id + "-invoice.pdf");
+    }
+
+    @GetMapping("/{id}/packing-slip")
+    @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER', 'USER')")
+    public ResponseEntity<byte[]> downloadPackingSlip(
+            @AuthenticationPrincipal CustomUserDetails currentUser,
+            @PathVariable Long id) {
+        OrderResponseDto order = orderService.getOrderById(id, currentUser.getId(), hasPrivilegedRole(currentUser));
+        byte[] pdf = orderPdfService.generatePackingSlip(order);
+        return ExportResponseUtil.pdfAttachment(pdf, "order-" + id + "-packing-slip.pdf");
     }
 
     @PatchMapping("/{id}/status")

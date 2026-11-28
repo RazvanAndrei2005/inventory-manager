@@ -14,8 +14,10 @@ import com.inventory.manager.repository.CategoryRepository;
 import com.inventory.manager.repository.OrderItemRepository;
 import com.inventory.manager.repository.ProductRepository;
 import com.inventory.manager.specification.ProductSpecification;
+import com.inventory.manager.util.CsvExportUtil;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -70,6 +72,26 @@ public class ProductService {
     @Transactional(readOnly = true)
     public Page<ProductResponseDto> getFilteredProducts(String name, String sku, BigDecimal minPrice, BigDecimal maxPrice, Long categoryId, Integer minStock, Integer maxStock, Pageable pageable){        Specification<Product> spec = ProductSpecification.filterProduct(name, sku, minPrice, maxPrice, categoryId, minStock, maxStock);
         return productRepository.findAll(spec, pageable).map(this::mapToResponseDto);
+    }
+
+    @Transactional(readOnly = true)
+    public String exportProductsCsv(String name, String sku, BigDecimal minPrice, BigDecimal maxPrice, Long categoryId, Integer minStock, Integer maxStock) {
+        Specification<Product> spec = ProductSpecification.filterProduct(name, sku, minPrice, maxPrice, categoryId, minStock, maxStock);
+        List<Product> products = productRepository.findAll(spec, Sort.by(Sort.Direction.ASC, "id"));
+        List<List<Object>> rows = products.stream()
+                .map(p -> List.<Object>of(
+                        p.getId(),
+                        p.getName(),
+                        p.getSku(),
+                        p.getCategory() != null ? p.getCategory().getName() : "",
+                        p.getPrice(),
+                        p.getStockQuantity()
+                ))
+                .toList();
+        return CsvExportUtil.toCsv(
+                List.of("ID", "Name", "SKU", "Category", "Price", "Stock Quantity"),
+                rows
+        );
     }
 
     @Transactional(readOnly = true)

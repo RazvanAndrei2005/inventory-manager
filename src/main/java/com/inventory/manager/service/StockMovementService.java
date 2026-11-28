@@ -13,8 +13,10 @@ import com.inventory.manager.repository.StockMovementRepository;
 import com.inventory.manager.repository.UserRepository;
 import com.inventory.manager.security.CustomUserDetails;
 import com.inventory.manager.specification.StockMovementSpecification;
+import com.inventory.manager.util.CsvExportUtil;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -22,6 +24,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.Arrays;
+import java.util.List;
 
 @Service
 public class StockMovementService {
@@ -108,6 +112,35 @@ public class StockMovementService {
         Specification<StockMovement> spec = StockMovementSpecification.filterMovements(
                 productId, type, createdById, from, to);
         return stockMovementRepository.findAll(spec, pageable).map(this::mapToDto);
+    }
+
+    @Transactional(readOnly = true)
+    public String exportMovementsCsv(Long productId,
+                                     StockMovementType type,
+                                     Long createdById,
+                                     Instant from,
+                                     Instant to) {
+        Specification<StockMovement> spec = StockMovementSpecification.filterMovements(
+                productId, type, createdById, from, to);
+        List<StockMovement> movements = stockMovementRepository.findAll(spec, Sort.by(Sort.Direction.DESC, "createdAt"));
+        List<List<Object>> rows = movements.stream()
+                .map(m -> Arrays.<Object>asList(
+                        m.getId(),
+                        m.getProduct().getId(),
+                        m.getProduct().getName(),
+                        m.getProduct().getSku(),
+                        m.getType().name(),
+                        m.getQuantityChange(),
+                        m.getQuantityAfter(),
+                        m.getReason(),
+                        m.getCreatedBy().getUsername(),
+                        m.getCreatedAt()
+                ))
+                .toList();
+        return CsvExportUtil.toCsv(
+                List.of("ID", "Product ID", "Product Name", "SKU", "Type", "Quantity Change", "Quantity After", "Reason", "Created By", "Created At"),
+                rows
+        );
     }
 
     private User resolveCurrentUser() {

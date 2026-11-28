@@ -5,6 +5,7 @@ import com.inventory.manager.dto.StockMovementResponseDto;
 import com.inventory.manager.entity.StockMovementType;
 import com.inventory.manager.security.CustomUserDetails;
 import com.inventory.manager.service.StockMovementService;
+import com.inventory.manager.util.ExportResponseUtil;
 import jakarta.validation.Valid;
 import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.data.domain.Page;
@@ -39,6 +40,17 @@ public class StockMovementController {
             @RequestParam(required = false) Instant to,
             @ParameterObject @PageableDefault(size = 10, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable) {
         return ResponseEntity.ok(stockMovementService.getMovements(productId, type, createdById, from, to, pageable));
+    }
+
+    @GetMapping("/export")
+    public ResponseEntity<byte[]> exportStockMovementsCsv(
+            @RequestParam(required = false) Long productId,
+            @RequestParam(required = false) StockMovementType type,
+            @RequestParam(required = false) Long createdById,
+            @RequestParam(required = false) Instant from,
+            @RequestParam(required = false) Instant to) {
+        String csv = stockMovementService.exportMovementsCsv(productId, type, createdById, from, to);
+        return ExportResponseUtil.csvAttachment(csv, "stock-movements.csv");
     }
 
     @PostMapping("/adjustments")
