@@ -35,7 +35,7 @@ public class AdminAuditLogController {
             @RequestParam(required = false) Long targetUserId,
             @RequestParam(required = false) Instant from,
             @RequestParam(required = false) Instant to,
-            @ParameterObject @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable) {
+            @ParameterObject @PageableDefault(size = 20, sort = {"createdAt", "id"}, direction = Sort.Direction.DESC) Pageable pageable) {
         return ResponseEntity.ok(adminService.getAuditLogs(action, actorId, targetUserId, from, to, pageable));
     }
 }

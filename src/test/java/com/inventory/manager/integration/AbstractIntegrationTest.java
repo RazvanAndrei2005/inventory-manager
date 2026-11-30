@@ -2,6 +2,7 @@ package com.inventory.manager.integration;
 
 import com.inventory.manager.dto.LoginRequestDto;
 import com.inventory.manager.dto.RegisterRequestDto;
+import com.inventory.manager.repository.AdminAuditLogRepository;
 import com.inventory.manager.repository.CategoryRepository;
 import com.inventory.manager.repository.OrderRepository;
 import com.inventory.manager.repository.ProductRepository;
@@ -60,8 +61,12 @@ public abstract class AbstractIntegrationTest {
     @Autowired
     protected UserRepository userRepository;
 
+    @Autowired
+    protected AdminAuditLogRepository adminAuditLogRepository;
+
     @BeforeEach
     void cleanDatabase() {
+        adminAuditLogRepository.deleteAll();
         refreshTokenRepository.deleteAll();
         orderRepository.deleteAll();
         productRepository.deleteAll();
