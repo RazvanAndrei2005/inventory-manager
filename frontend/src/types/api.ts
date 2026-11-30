@@ -1,5 +1,7 @@
 export type Role = "ROLE_ADMIN" | "ROLE_MANAGER" | "ROLE_USER";
 
+export type AdminActionType = "ROLE_CHANGED" | "STATUS_CHANGED";
+
 export type StockMovementType = "INITIAL_STOCK" | "RESTOCK" | "ADJUSTMENT" | "SALE";
 
 export type OrderStatus = "PENDING" | "CONFIRMED" | "SHIPPED" | "DELIVERED" | "CANCELLED";
@@ -37,6 +39,18 @@ export interface UserResponse {
   email: string;
   role: Role;
   enabled: boolean;
+}
+
+export interface AdminAuditLog {
+  id: number;
+  action: AdminActionType;
+  actorId: number | null;
+  actorUsername: string;
+  targetUserId: number | null;
+  targetUsername: string;
+  previousValue: string;
+  newValue: string;
+  createdAt: string;
 }
 
 export interface Category {
