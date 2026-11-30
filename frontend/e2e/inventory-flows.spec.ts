@@ -1,0 +1,152 @@
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { setupApi } from "./support/mockApi";
+
+const ADMIN_USERNAME = process.env.E2E_ADMIN_USERNAME || "admin";
+const ADMIN_PASSWORD = process.env.E2E_ADMIN_PASSWORD || "admin123";
+
+function fieldByLabel(container: Locator, label: string): Locator {
+  return container
+    .locator("label", { hasText: new RegExp(`^${label}$`) })
+    .locator("..")
+    .locator("input, select");
+}
+
+async function openLoginPage(page: Page): Promise<void> {
+  await page.goto("/login", { waitUntil: "domcontentloaded" });
+  await page.waitForFunction(() => {
+    const form = document.querySelector("form");
+    return Boolean(form && Object.keys(form).some((key) => key.startsWith("__reactProps")));
+  });
+}
+
+async function signInAsAdmin(page: Page): Promise<void> {
+  await openLoginPage(page);
+  await page.getByPlaceholder("Enter username").fill(ADMIN_USERNAME);
+  await page.getByPlaceholder("Enter password").fill(ADMIN_PASSWORD);
+  await page.getByRole("button", { name: "Sign In" }).click();
+  await expect(page).toHaveURL("/");
+  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+  await expect(page.getByRole("link", { name: /Total Products/ })).not.toContainText("—");
+}
+
+test.describe("Inventory Manager E2E Flows", () => {
+  test.beforeEach(async ({ page }) => {
+    await setupApi(page);
+  });
+
+  test("login: rejects invalid credentials and signs in valid user to dashboard", async ({ page }) => {
+    await openLoginPage(page);
+    await page.getByPlaceholder("Enter username").fill(ADMIN_USERNAME);
+    await page.getByPlaceholder("Enter password").fill("wrong-password");
+    await page.getByRole("button", { name: "Sign In" }).click();
+
+    await expect(page.getByText("Invalid username or password")).toBeVisible();
+    await expect(page).toHaveURL("/login");
+
+    await page.getByPlaceholder("Enter password").fill(ADMIN_PASSWORD);
+    await page.getByRole("button", { name: "Sign In" }).click();
+
+    await expect(page).toHaveURL("/");
+    await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+    await expect(page.getByText("Total Products")).toBeVisible();
+  });
+
+  test("product creation: creates a new product via modal and shows it in the table", async ({ page }) => {
+    await signInAsAdmin(page);
+
+    await page.getByRole("navigation").getByRole("link", { name: "Products", exact: true }).click();
+    await expect(page).toHaveURL("/products");
+    await expect(page.getByRole("heading", { name: "Products" })).toBeVisible();
+
+    await page.getByRole("button", { name: "New Product" }).click();
+    const modal = page.locator("div.fixed").filter({ hasText: "Create Product" });
+    await expect(modal).toBeVisible();
+
+    const uniqueSuffix = Date.now().toString().slice(-5);
+    const productName = `USB-C Hub ${uniqueSuffix}`;
+    const productSku = `SKU-HUB-${uniqueSuffix}`;
+
+    await fieldByLabel(modal, "Name").fill(productName);
+    await fieldByLabel(modal, "SKU").fill(productSku);
+    await fieldByLabel(modal, "Price").fill("89.50");
+    await fieldByLabel(modal, "Stock").fill("14");
+    await fieldByLabel(modal, "Category").selectOption({ index: 1 });
+
+    await modal.getByRole("button", { name: "Save" }).click();
+    await expect(modal).toBeHidden();
+
+    const row = page.locator("tbody tr", { hasText: productSku });
+    await expect(row).toBeVisible();
+    await expect(row).toContainText(productName);
+    await expect(row).toContainText("$89.50");
+    await expect(row).toContainText("14");
+  });
+
+  test("order placement: places a new order and updates estimated total and product stock", async ({ page }) => {
+    await signInAsAdmin(page);
+
+    await page.getByRole("navigation").getByRole("link", { name: "Orders", exact: true }).click();
+    await expect(page).toHaveURL("/orders");
+
+    await page.getByRole("button", { name: "Place Order" }).click();
+    const modal = page.locator("div.fixed").filter({ hasText: "Place New Order" });
+    await expect(modal).toBeVisible();
+
+    const firstOptionText = await modal.locator("select option").nth(1).textContent();
+    expect(firstOptionText).toContain("Mechanical Keyboard");
+    await modal.locator("select").selectOption({ index: 1 });
+    await modal.locator('input[type="number"]').fill("3");
+    await expect(modal.getByText("Estimated Total: $360.00")).toBeVisible();
+
+    await modal.getByRole("button", { name: "Submit Order" }).click();
+    await expect(modal).toBeHidden();
+
+    const orderCard = page.locator("div.rounded-xl.border", { hasText: "Mechanical Keyboard" }).first();
+    await expect(orderCard).toBeVisible();
+    await expect(orderCard).toContainText("PENDING");
+    await expect(orderCard).toContainText("$360.00");
+    await expect(orderCard).toContainText("SKU-KB-001");
+
+    await page.getByRole("navigation").getByRole("link", { name: "Products", exact: true }).click();
+    await expect(page).toHaveURL("/products");
+    await expect(page.getByRole("heading", { name: "Products" })).toBeVisible();
+    const productRow = page
+      .locator("tbody tr")
+      .filter({ hasText: "SKU-KB-001" })
+      .filter({ visible: true });
+    await expect(productRow).toContainText("7");
+  });
+
+  test("order cancellation: cancels a PENDING order and restores product stock", async ({ page }) => {
+    await signInAsAdmin(page);
+
+    await page.getByRole("navigation").getByRole("link", { name: "Orders", exact: true }).click();
+    await expect(page).toHaveURL("/orders");
+
+    await page.getByRole("button", { name: "Place Order" }).click();
+    const modal = page.locator("div.fixed").filter({ hasText: "Place New Order" });
+    await modal.locator("select").selectOption({ index: 1 });
+    await modal.locator('input[type="number"]').fill("2");
+    await modal.getByRole("button", { name: "Submit Order" }).click();
+    await expect(modal).toBeHidden();
+
+    const orderCard = page.locator("div.rounded-xl.border", { hasText: "Mechanical Keyboard" }).first();
+    await expect(orderCard).toContainText("PENDING");
+    await expect(orderCard).toContainText("$240.00");
+
+    page.once("dialog", (dialog) => dialog.accept());
+    await orderCard.getByRole("button", { name: "Cancel" }).click();
+
+    await expect(orderCard).toContainText("CANCELLED");
+    await expect(orderCard.getByRole("button", { name: "Cancel" })).toBeHidden();
+
+    await page.getByRole("navigation").getByRole("link", { name: "Products", exact: true }).click();
+    await expect(page).toHaveURL("/products");
+    await expect(page.getByRole("heading", { name: "Products" })).toBeVisible();
+    const productRow = page
+      .locator("tbody tr")
+      .filter({ hasText: "SKU-KB-001" })
+      .filter({ visible: true });
+    await expect(productRow).toContainText("10");
+  });
+});

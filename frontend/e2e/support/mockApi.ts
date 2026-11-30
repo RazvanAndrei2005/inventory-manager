@@ -1,0 +1,340 @@
+import type { Page, Route } from "@playwright/test";
+import type {
+  AdminAuditLog,
+  Category,
+  Order,
+  Product,
+  Role,
+  StockMovement,
+  UserResponse,
+} from "../../src/types/api";
+
+interface AccountRecord {
+  user: UserResponse;
+  password: string;
+}
+
+function paginate<T>(items: T[], url: URL) {
+  const page = Number(url.searchParams.get("page") || "0");
+  const size = Number(url.searchParams.get("size") || "10");
+  const start = page * size;
+  const content = items.slice(start, start + size);
+  const totalPages = Math.max(1, Math.ceil(items.length / size));
+  return {
+    content,
+    totalElements: items.length,
+    totalPages,
+    number: page,
+    size,
+    first: page === 0,
+    last: page >= totalPages - 1,
+  };
+}
+
+function json(route: Route, body: unknown, status = 200) {
+  return route.fulfill({
+    status,
+    contentType: "application/json",
+    headers: {
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
+      "Access-Control-Allow-Headers": "Authorization,Content-Type",
+    },
+    body: JSON.stringify(body),
+  });
+}
+
+/**
+ * Installs a stateful in-memory API mock for Playwright tests unless E2E_LIVE_BACKEND=true.
+ */
+export async function setupApi(page: Page): Promise<void> {
+  if (process.env.E2E_LIVE_BACKEND === "true") {
+    return;
+  }
+
+  const accounts: AccountRecord[] = [
+    {
+      user: { id: 1, username: "admin", email: "admin@inventory.local", role: "ROLE_ADMIN", enabled: true },
+      password: "admin123",
+    },
+    {
+      user: { id: 2, username: "manager", email: "manager@inventory.local", role: "ROLE_MANAGER", enabled: true },
+      password: "manager123",
+    },
+    {
+      user: { id: 3, username: "buyer", email: "buyer@inventory.local", role: "ROLE_USER", enabled: true },
+      password: "user1234",
+    },
+  ];
+
+  const categories: Category[] = [
+    { id: 1, name: "Electronics", description: "Hardware & peripherals" },
+    { id: 2, name: "Office", description: "Office supplies" },
+  ];
+
+  const products: Product[] = [
+    {
+      id: 1,
+      name: "Mechanical Keyboard",
+      sku: "SKU-KB-001",
+      price: 120,
+      stockQuantity: 10,
+      category: categories[0],
+    },
+    {
+      id: 2,
+      name: "Ergonomic Mouse",
+      sku: "SKU-MS-002",
+      price: 65,
+      stockQuantity: 4,
+      category: categories[0],
+    },
+  ];
+
+  const orders: Order[] = [];
+  const stockMovements: StockMovement[] = [];
+  const auditLogs: AdminAuditLog[] = [];
+  let nextProductId = 3;
+  let nextOrderId = 101;
+  let nextItemId = 1;
+  let nextMovementId = 1;
+  let nextAuditId = 1;
+
+  const tokenToUsername = new Map<string, string>();
+
+  const resolveUser = (route: Route): UserResponse | null => {
+    const auth = route.request().headers()["authorization"];
+    if (!auth?.startsWith("Bearer ")) return null;
+    const token = auth.slice("Bearer ".length);
+    const username = tokenToUsername.get(token);
+    if (!username) return null;
+    return accounts.find((a) => a.user.username === username)?.user ?? null;
+  };
+
+  await page.route(
+    (url) => url.pathname.startsWith("/api/"),
+    async (route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      const path = url.pathname;
+      const method = request.method();
+
+      if (method === "OPTIONS") {
+        return route.fulfill({
+          status: 204,
+          headers: {
+            "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
+            "Access-Control-Allow-Headers": "Authorization,Content-Type",
+          },
+        });
+      }
+
+      if (path === "/api/auth/login" && method === "POST") {
+        const body = request.postDataJSON() as { username?: string; password?: string };
+        const record = accounts.find(
+          (a) => a.user.username === body.username && a.password === body.password
+        );
+        if (!record) {
+          return json(route, { status: 401, error: "Unauthorized", message: "Invalid username or password" }, 401);
+        }
+        if (!record.user.enabled) {
+          return json(route, { status: 403, error: "Forbidden", message: "Account is disabled" }, 403);
+        }
+        const accessToken = `e2e-access-${record.user.username}`;
+        const refreshToken = `e2e-refresh-${record.user.username}`;
+        tokenToUsername.set(accessToken, record.user.username);
+        return json(route, {
+          accessToken,
+          refreshToken,
+          tokenType: "Bearer",
+          expiresIn: 900_000,
+          username: record.user.username,
+          role: record.user.role,
+        });
+      }
+
+      if (path === "/api/auth/logout" && method === "POST") {
+        return route.fulfill({ status: 204 });
+      }
+
+      const actor = resolveUser(route);
+      if (!actor) {
+        return json(route, { status: 401, error: "Unauthorized", message: "Authentication required" }, 401);
+      }
+
+      if (path === "/api/users/me" && method === "GET") {
+        return json(route, actor);
+      }
+
+      if (path === "/api/categories" && method === "GET") {
+        return json(route, paginate(categories, url));
+      }
+
+      if (path === "/api/products/low-stock" && method === "GET") {
+        const threshold = Number(url.searchParams.get("threshold") || "5");
+        return json(route, products.filter((p) => p.stockQuantity <= threshold));
+      }
+
+      if (path === "/api/products" && method === "GET") {
+        const nameQ = (url.searchParams.get("name") || "").toLowerCase();
+        const skuQ = url.searchParams.get("sku") || "";
+        const categoryQ = url.searchParams.get("categoryId") || "";
+        const filtered = products.filter((p) => {
+          if (nameQ && !p.name.toLowerCase().includes(nameQ)) return false;
+          if (skuQ && p.sku !== skuQ) return false;
+          if (categoryQ && String(p.category?.id ?? "") !== categoryQ) return false;
+          return true;
+        });
+        return json(route, paginate(filtered, url));
+      }
+
+      if (path === "/api/products" && method === "POST") {
+        const body = request.postDataJSON() as {
+          name: string;
+          sku: string;
+          price: number;
+          stockQuantity: number;
+          categoryId: number;
+        };
+        const category = categories.find((c) => c.id === Number(body.categoryId)) ?? categories[0];
+        const created: Product = {
+          id: nextProductId++,
+          name: body.name,
+          sku: body.sku,
+          price: Number(body.price),
+          stockQuantity: Number(body.stockQuantity),
+          category,
+        };
+        products.push(created);
+        return json(route, created, 201);
+      }
+
+      if ((path === "/api/orders" || path === "/api/orders/my") && method === "GET") {
+        const statusQ = url.searchParams.get("status") || "";
+        const filtered = orders
+          .filter((o) => (path === "/api/orders/my" ? o.userId === actor.id : true))
+          .filter((o) => (statusQ ? o.status === statusQ : true));
+        return json(route, paginate(filtered, url));
+      }
+
+      if (path === "/api/orders" && method === "POST") {
+        const body = request.postDataJSON() as {
+          items: Array<{ productId: number; quantity: number }>;
+        };
+        const now = new Date().toISOString();
+        const orderItems = body.items.map((reqItem) => {
+          const product = products.find((p) => p.id === Number(reqItem.productId));
+          if (!product) {
+            throw new Error(`Product ${reqItem.productId} not found`);
+          }
+          const qty = Number(reqItem.quantity);
+          product.stockQuantity -= qty;
+          return {
+            id: nextItemId++,
+            productId: product.id,
+            productName: product.name,
+            productSku: product.sku,
+            quantity: qty,
+            unitPrice: product.price,
+            lineTotal: Number((product.price * qty).toFixed(2)),
+          };
+        });
+        const totalAmount = orderItems.reduce((sum, item) => sum + item.lineTotal, 0);
+        const created: Order = {
+          id: nextOrderId++,
+          userId: actor.id,
+          username: actor.username,
+          status: "PENDING",
+          totalAmount: Number(totalAmount.toFixed(2)),
+          items: orderItems,
+          createdAt: now,
+          updatedAt: now,
+        };
+        orders.unshift(created);
+        return json(route, created, 201);
+      }
+
+      const cancelMatch = /^\/api\/orders\/(\d+)\/cancel$/.exec(path);
+      if (cancelMatch && method === "POST") {
+        const orderId = Number(cancelMatch[1]);
+        const order = orders.find((o) => o.id === orderId);
+        if (!order) {
+          return json(route, { status: 404, message: "Order not found" }, 404);
+        }
+        if (order.status !== "CANCELLED") {
+          order.status = "CANCELLED";
+          order.updatedAt = new Date().toISOString();
+          for (const item of order.items) {
+            const product = products.find((p) => p.id === item.productId);
+            if (product) {
+              product.stockQuantity += item.quantity;
+            }
+          }
+        }
+        return json(route, order);
+      }
+
+      if (path === "/api/stock-movements" && method === "GET") {
+        return json(route, paginate(stockMovements, url));
+      }
+
+      if (path === "/api/admin/users" && method === "GET") {
+        return json(route, paginate(accounts.map((a) => a.user), url));
+      }
+
+      const roleMatch = /^\/api\/admin\/users\/(\d+)\/role$/.exec(path);
+      if (roleMatch && method === "PATCH") {
+        const targetId = Number(roleMatch[1]);
+        const target = accounts.find((a) => a.user.id === targetId)?.user;
+        if (!target) return json(route, { status: 404, message: "User not found" }, 404);
+        const body = request.postDataJSON() as { role: Role };
+        const previous = target.role;
+        target.role = body.role;
+        auditLogs.unshift({
+          id: nextAuditId++,
+          action: "ROLE_CHANGED",
+          actorId: actor.id,
+          actorUsername: actor.username,
+          targetUserId: target.id,
+          targetUsername: target.username,
+          previousValue: previous,
+          newValue: body.role,
+          createdAt: new Date().toISOString(),
+        });
+        return json(route, target);
+      }
+
+      const statusMatch = /^\/api\/admin\/users\/(\d+)\/status$/.exec(path);
+      if (statusMatch && method === "PATCH") {
+        const targetId = Number(statusMatch[1]);
+        const target = accounts.find((a) => a.user.id === targetId)?.user;
+        if (!target) return json(route, { status: 404, message: "User not found" }, 404);
+        const body = request.postDataJSON() as { enabled: boolean };
+        const previous = target.enabled;
+        target.enabled = body.enabled;
+        auditLogs.unshift({
+          id: nextAuditId++,
+          action: "STATUS_CHANGED",
+          actorId: actor.id,
+          actorUsername: actor.username,
+          targetUserId: target.id,
+          targetUsername: target.username,
+          previousValue: String(previous),
+          newValue: String(body.enabled),
+          createdAt: new Date().toISOString(),
+        });
+        return json(route, target);
+      }
+
+      if (path === "/api/admin/audit-logs" && method === "GET") {
+        const actionQ = url.searchParams.get("action") || "";
+        const filtered = auditLogs.filter((l) => (actionQ ? l.action === actionQ : true));
+        return json(route, paginate(filtered, url));
+      }
+
+      void nextMovementId;
+      return json(route, { status: 404, message: `Unhandled route: ${method} ${path}` }, 404);
+    }
+  );
+}
