@@ -1,0 +1,25 @@
+package com.inventory.manager.dto;
+
+import com.inventory.manager.entity.AdminActionType;
+import lombok.AllArgsConstructor;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+
+import java.time.Instant;
+
+@Getter
+@Setter
+@NoArgsConstructor
+@AllArgsConstructor
+public class AdminAuditLogResponseDto {
+    private Long id;
+    private AdminActionType action;
+    private Long actorId;
+    private String actorUsername;
+    private Long targetUserId;
+    private String targetUsername;
+    private String previousValue;
+    private String newValue;
+    private Instant createdAt;
+}
