@@ -37,11 +37,11 @@ flowchart LR
 * **Framework**: Spring Boot 4.1.1
 * **Security**: Spring Security + JWT (JJWT 0.12.6)
 * **Database**: PostgreSQL 16 (Neon in production, Docker Compose locally)
-* **Migrations**: Flyway (`V1`–`V4`), Hibernate set to `ddl-auto=validate`
+* **Migrations**: Flyway (`V1`–`V5`), Hibernate set to `ddl-auto=validate`
 * **ORM & Persistence**: Spring Data JPA / Hibernate
 * **Validation**: Spring Validation (Jakarta Bean Validation)
 * **Documentation**: SpringDoc OpenAPI 3 (Swagger UI)
-* **Testing**: JUnit 5, Mockito, AssertJ, MockMvc, Testcontainers (PostgreSQL)
+* **Testing**: JUnit 5, Mockito, AssertJ, MockMvc, Testcontainers (PostgreSQL), Playwright (Frontend E2E)
 * **CI/CD**: GitHub Actions (Java 25)
 * **Boilerplate reduction**: Lombok
 * **Build Tool**: Maven (`./mvnw` wrapper included)
@@ -53,6 +53,7 @@ flowchart LR
 
 * **Authentication & Authorization**: Register and log in to receive a 15-minute JWT access token and a 7-day refresh token (`POST /api/auth/refresh` for token rotation with reuse detection, `POST /api/auth/logout` for revocation); access is controlled by roles (`ROLE_ADMIN`, `ROLE_MANAGER`, `ROLE_USER`) using `@PreAuthorize`.
 * **User Profile & Administration**: Authenticated users can inspect their profile (`GET /api/users/me`); admins can list, view, change roles, and enable/disable user accounts (with self-modification guards).
+* **Admin Audit Log**: Records every admin role change (`ROLE_CHANGED`) and account enable/disable toggle (`STATUS_CHANGED`) with actor ID/username, target user ID/username, previous/new values, and timestamps (`GET /api/admin/audit-logs`), displayed directly on `/admin/users`.
 * **Category Management**: Full CRUD with a guard that blocks deleting a category that still has products assigned (`409 CONFLICT`).
 * **Product Management**: Full CRUD, restocking endpoint (rejects quantities `<= 0`), and low-stock queries.
 * **Stock Movements & Audit Log**: Automatically records `INITIAL_STOCK`, `RESTOCK`, `SALE`, and `ADJUSTMENT` movements on product/order changes, plus manual adjustments via `POST /api/stock-movements/adjustments` and filtered history queries (`GET /api/stock-movements`).
@@ -76,13 +77,13 @@ Layered architecture under `com.inventory.manager`:
 
 | Package | Contents |
 | --- | --- |
-| `entity` | `User`, `Product`, `Category`, `Role`, `StockMovement`, `StockMovementType`, `Order`, `OrderItem`, `OrderStatus`, `RefreshToken` |
-| `repository` | `UserRepository`, `ProductRepository`, `CategoryRepository`, `StockMovementRepository`, `OrderRepository`, `OrderItemRepository`, `RefreshTokenRepository` |
+| `entity` | `User`, `Product`, `Category`, `Role`, `StockMovement`, `StockMovementType`, `Order`, `OrderItem`, `OrderStatus`, `RefreshToken`, `AdminAuditLog`, `AdminActionType` |
+| `repository` | `UserRepository`, `ProductRepository`, `CategoryRepository`, `StockMovementRepository`, `OrderRepository`, `OrderItemRepository`, `RefreshTokenRepository`, `AdminAuditLogRepository` |
 | `dto` | Request/response DTOs for all resources |
 | `service` | `AuthService`, `RefreshTokenService`, `UserService`, `AdminService`, `ProductService`, `CategoryService`, `StockMovementService`, `OrderService`, `OrderPdfService` |
-| `controller` | `AuthController`, `UserController`, `AdminController`, `ProductController`, `CategoryController`, `StockMovementController`, `OrderController`, `HealthController` |
+| `controller` | `AuthController`, `UserController`, `AdminController`, `AdminAuditLogController`, `ProductController`, `CategoryController`, `StockMovementController`, `OrderController`, `HealthController` |
 | `security` | `SecurityConfig`, `JwtTokenProvider`, `JwtAuthenticationFilter`, `AuthRateLimitFilter`, `CustomUserDetails`, entry point & access denied handlers |
-| `specification` | `ProductSpecification`, `StockMovementSpecification` (dynamic filtering) |
+| `specification` | `ProductSpecification`, `StockMovementSpecification`, `AdminAuditLogSpecification` (dynamic filtering) |
 | `util` | `CsvExportUtil`, `ExportResponseUtil` (CSV formatting & attachment response helpers) |
 | `exception` | `GlobalExceptionHandler`, custom exceptions, `ErrorResponseDto` |
 | `config` | `DataSeeder`, `OpenApiConfig`, `CorsConfig`, `NeonDatasourceEnvironmentPostProcessor` |
@@ -138,10 +139,17 @@ The application reads its secrets and database settings from environment variabl
    docker compose up -d
    ```
 
-4. **Run the test suite & build the application** (uses Testcontainers Postgres, no `.env` required):
+4. **Run the backend test suite & build the application** (uses Testcontainers Postgres, no `.env` required):
    ```bash
    ./mvnw verify
    ```
+
+5. **Run the frontend Playwright E2E tests** (covers login, product creation, order placement, and order cancellation):
+   ```bash
+   cd frontend
+   npm run test:e2e
+   ```
+   *(Uses the stateful in-memory API mock in `frontend/e2e/support/mockApi.ts` by default; set `E2E_LIVE_BACKEND=true` and `E2E_API_URL` to target a running Spring Boot server.)*
 
 5. **Run the application** (Flyway applies migrations automatically on startup):
    ```bash
@@ -205,14 +213,15 @@ All routes require a valid JWT except `/api/auth/**` and Swagger UI (`/v3/api-do
 | --- | --- | --- |
 | `GET` | `/api/users/me` | Get the currently authenticated user's profile |
 
-### Admin (`/api/admin/users`) — ADMIN only
+### Admin (`/api/admin`) — ADMIN only
 
 | Method | Endpoint | Description |
 | --- | --- | --- |
 | `GET` | `/api/admin/users` | List all users (paginated) |
 | `GET` | `/api/admin/users/{id}` | Get user by ID |
-| `PATCH` | `/api/admin/users/{id}/role` | Update a user's role (`409` if targeting self) |
-| `PATCH` | `/api/admin/users/{id}/status` | Enable or disable a user account (`409` if targeting self) |
+| `PATCH` | `/api/admin/users/{id}/role` | Update a user's role (`409` if targeting self; records `ROLE_CHANGED` audit entry) |
+| `PATCH` | `/api/admin/users/{id}/status` | Enable or disable a user account (`409` if targeting self; records `STATUS_CHANGED` audit entry) |
+| `GET` | `/api/admin/audit-logs` | List admin audit log entries (paginated, filterable by `action`, `actorId`, `targetUserId`, `from`, `to`) |
 
 ### Categories (`/api/categories`)
 
@@ -296,6 +305,8 @@ All errors return a consistent `ErrorResponseDto` structure:
 | Orders | ✅ Done |
 | Refresh tokens | ✅ Done |
 | CSV & PDF export (reports, invoices, packing slips) | ✅ Done |
+| Admin audit log (role & status changes) | ✅ Done |
+| Frontend Playwright E2E tests (login, product, order, cancel) | ✅ Done |
 
 ---
 
