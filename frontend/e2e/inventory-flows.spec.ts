@@ -107,6 +107,11 @@ test.describe("Inventory Manager E2E Flows", () => {
     await expect(orderCard).toContainText("$360.00");
     await expect(orderCard).toContainText("SKU-KB-001");
 
+    // Re-opening Place Order modal immediately reflects updated stock without reloading
+    await page.getByRole("button", { name: "Place Order" }).click();
+    await expect(modal.locator("select option").nth(1)).toContainText("stock: 7");
+    await modal.getByRole("button", { name: "Cancel" }).click();
+
     await page.getByRole("navigation").getByRole("link", { name: "Products", exact: true }).click();
     await expect(page).toHaveURL("/products");
     await expect(page.getByRole("heading", { name: "Products" })).toBeVisible();

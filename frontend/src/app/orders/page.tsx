@@ -57,15 +57,22 @@ export default function OrdersPage() {
     }
   }, [scope, isManagerOrAdmin, page, statusFilter]);
 
+  const loadProducts = useCallback(async () => {
+    try {
+      const res = await apiFetch<PageResponse<Product>>("/api/products?size=500");
+      setProducts(res.content);
+    } catch {
+      // keep existing dropdown list on transient failure
+    }
+  }, []);
+
   useEffect(() => {
     void loadOrders();
   }, [loadOrders]);
 
   useEffect(() => {
-    apiFetch<PageResponse<Product>>("/api/products?size=100")
-      .then((res) => setProducts(res.content))
-      .catch(() => {});
-  }, []);
+    void loadProducts();
+  }, [loadProducts]);
 
   const handleAdvanceStatus = async (order: Order, nextStatus: OrderStatus) => {
     setError(null);
@@ -85,7 +92,7 @@ export default function OrdersPage() {
     setError(null);
     try {
       await apiFetch<Order>(`/api/orders/${order.id}/cancel`, { method: "POST" });
-      await loadOrders();
+      await Promise.all([loadOrders(), loadProducts()]);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Cancel failed");
     }
@@ -106,7 +113,7 @@ export default function OrdersPage() {
       });
       setModalOpen(false);
       setDraftItems([{ productId: "", quantity: "1" }]);
-      await loadOrders();
+      await Promise.all([loadOrders(), loadProducts()]);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to create order");
     } finally {

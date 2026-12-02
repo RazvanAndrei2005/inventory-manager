@@ -74,11 +74,18 @@ export default function StockMovementsPage() {
     void load();
   }, [load]);
 
-  useEffect(() => {
-    apiFetch<PageResponse<Product>>("/api/products?size=100")
-      .then((res) => setProducts(res.content))
-      .catch(() => {});
+  const loadProducts = useCallback(async () => {
+    try {
+      const res = await apiFetch<PageResponse<Product>>("/api/products?size=500");
+      setProducts(res.content);
+    } catch {
+      // keep existing dropdown list on transient failure
+    }
   }, []);
+
+  useEffect(() => {
+    void loadProducts();
+  }, [loadProducts]);
 
   const handleAdjust = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -95,7 +102,7 @@ export default function StockMovementsPage() {
       });
       setModalOpen(false);
       setAdjReason("");
-      await load();
+      await Promise.all([load(), loadProducts()]);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Adjustment failed");
     } finally {

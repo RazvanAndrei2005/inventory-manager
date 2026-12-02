@@ -78,7 +78,7 @@ export default function ProductsPage() {
   }, [loadProducts]);
 
   useEffect(() => {
-    apiFetch<PageResponse<Category>>("/api/categories?size=100")
+    apiFetch<PageResponse<Category>>("/api/categories?size=500&sort=name,asc")
       .then((res) => setCategories(res.content))
       .catch(() => {});
   }, []);
