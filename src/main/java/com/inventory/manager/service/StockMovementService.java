@@ -15,6 +15,7 @@ import com.inventory.manager.security.CustomUserDetails;
 import com.inventory.manager.specification.StockMovementSpecification;
 import com.inventory.manager.util.CsvExportUtil;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
@@ -122,9 +123,11 @@ public class StockMovementService {
                                      Instant to) {
         Specification<StockMovement> spec = StockMovementSpecification.filterMovements(
                 productId, type, createdById, from, to);
-        List<StockMovement> movements = stockMovementRepository.findAll(spec, Sort.by(Sort.Direction.DESC, "createdAt"));
-        List<List<Object>> rows = movements.stream()
-                .map(m -> Arrays.<Object>asList(
+        Sort sort = Sort.by(Sort.Direction.DESC, "createdAt");
+        return CsvExportUtil.exportBatched(
+                List.of("ID", "Product ID", "Product Name", "SKU", "Type", "Quantity Change", "Quantity After", "Reason", "Created By", "Created At"),
+                page -> stockMovementRepository.findAll(spec, PageRequest.of(page, CsvExportUtil.DEFAULT_BATCH_SIZE, sort)),
+                m -> Arrays.asList(
                         m.getId(),
                         m.getProduct().getId(),
                         m.getProduct().getName(),
@@ -135,11 +138,7 @@ public class StockMovementService {
                         m.getReason(),
                         m.getCreatedBy().getUsername(),
                         m.getCreatedAt()
-                ))
-                .toList();
-        return CsvExportUtil.toCsv(
-                List.of("ID", "Product ID", "Product Name", "SKU", "Type", "Quantity Change", "Quantity After", "Reason", "Created By", "Created At"),
-                rows
+                )
         );
     }
 

@@ -16,6 +16,7 @@ import com.inventory.manager.repository.ProductRepository;
 import com.inventory.manager.specification.ProductSpecification;
 import com.inventory.manager.util.CsvExportUtil;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
@@ -79,20 +80,18 @@ public class ProductService {
     @Transactional(readOnly = true)
     public String exportProductsCsv(String name, String sku, BigDecimal minPrice, BigDecimal maxPrice, Long categoryId, Integer minStock, Integer maxStock) {
         Specification<Product> spec = ProductSpecification.filterProduct(name, sku, minPrice, maxPrice, categoryId, minStock, maxStock);
-        List<Product> products = productRepository.findAll(spec, Sort.by(Sort.Direction.ASC, "id"));
-        List<List<Object>> rows = products.stream()
-                .map(p -> List.<Object>of(
+        Sort sort = Sort.by(Sort.Direction.ASC, "id");
+        return CsvExportUtil.exportBatched(
+                List.of("ID", "Name", "SKU", "Category", "Price", "Stock Quantity"),
+                page -> productRepository.findAll(spec, PageRequest.of(page, CsvExportUtil.DEFAULT_BATCH_SIZE, sort)),
+                p -> List.of(
                         p.getId(),
                         p.getName(),
                         p.getSku(),
                         p.getCategory() != null ? p.getCategory().getName() : "",
                         p.getPrice(),
                         p.getStockQuantity()
-                ))
-                .toList();
-        return CsvExportUtil.toCsv(
-                List.of("ID", "Name", "SKU", "Category", "Price", "Stock Quantity"),
-                rows
+                )
         );
     }
 

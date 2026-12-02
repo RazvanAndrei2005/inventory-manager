@@ -1,6 +1,8 @@
 package com.inventory.manager.util;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 
 import java.util.Arrays;
 import java.util.List;
@@ -8,6 +10,28 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class CsvExportUtilTest {
+
+    @Test
+    void exportBatched_iteratesPagesAndEnforcesMaxRows() {
+        String csv = CsvExportUtil.exportBatched(
+                List.of("ID", "Code"),
+                3,
+                page -> {
+                    if (page == 0) {
+                        return new PageImpl<>(List.of("A", "B"), PageRequest.of(0, 2), 4);
+                    }
+                    return new PageImpl<>(List.of("C", "D"), PageRequest.of(1, 2), 4);
+                },
+                code -> List.of(1, code)
+        );
+
+        assertThat(csv).isEqualTo(
+                "ID,Code\r\n" +
+                "1,A\r\n" +
+                "1,B\r\n" +
+                "1,C\r\n"
+        );
+    }
 
     @Test
     void toCsv_escapesCommasQuotesNewlinesAndFormulaPrefixes() {

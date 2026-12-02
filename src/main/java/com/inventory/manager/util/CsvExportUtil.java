@@ -1,6 +1,10 @@
 package com.inventory.manager.util;
 
+import org.springframework.data.domain.Page;
+
 import java.util.List;
+import java.util.function.Function;
+import java.util.function.IntFunction;
 import java.util.stream.Collectors;
 
 /**
@@ -8,7 +12,42 @@ import java.util.stream.Collectors;
  */
 public final class CsvExportUtil {
 
+    public static final int DEFAULT_BATCH_SIZE = 500;
+    public static final int DEFAULT_MAX_ROWS = 10_000;
+
     private CsvExportUtil() {
+    }
+
+    public static <T> String exportBatched(
+            List<String> headers,
+            IntFunction<Page<T>> pageLoader,
+            Function<T, List<Object>> rowMapper) {
+        return exportBatched(headers, DEFAULT_MAX_ROWS, pageLoader, rowMapper);
+    }
+
+    public static <T> String exportBatched(
+            List<String> headers,
+            int maxRows,
+            IntFunction<Page<T>> pageLoader,
+            Function<T, List<Object>> rowMapper) {
+        StringBuilder sb = new StringBuilder();
+        appendHeader(sb, headers);
+        int exported = 0;
+        int pageIndex = 0;
+        while (exported < maxRows) {
+            Page<T> page = pageLoader.apply(pageIndex++);
+            for (T item : page.getContent()) {
+                if (exported >= maxRows) {
+                    break;
+                }
+                appendRow(sb, rowMapper.apply(item));
+                exported++;
+            }
+            if (!page.hasNext()) {
+                break;
+            }
+        }
+        return sb.toString();
     }
 
     public static String toCsv(List<String> headers, List<List<Object>> rows) {

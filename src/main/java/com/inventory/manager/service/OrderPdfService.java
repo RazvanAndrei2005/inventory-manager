@@ -17,8 +17,10 @@ import org.springframework.stereotype.Service;
 
 import java.awt.Color;
 import java.io.ByteArrayOutputStream;
+import java.math.BigDecimal;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.util.Locale;
 
 /**
  * Generates PDF invoices and packing slips for orders using OpenPDF.
@@ -76,7 +78,7 @@ public class OrderPdfService {
 
             if (!packingSlip) {
                 Paragraph total = new Paragraph(
-                        "Total Amount: $" + String.format("%.2f", order.getTotalAmount()),
+                        "Total Amount: " + formatCurrency(order.getTotalAmount()),
                         totalFont
                 );
                 total.setAlignment(Element.ALIGN_RIGHT);
@@ -107,10 +109,14 @@ public class OrderPdfService {
             table.addCell(bodyCell(item.getProductName(), Element.ALIGN_LEFT));
             table.addCell(bodyCell(item.getProductSku(), Element.ALIGN_LEFT));
             table.addCell(bodyCell(String.valueOf(item.getQuantity()), Element.ALIGN_RIGHT));
-            table.addCell(bodyCell("$" + String.format("%.2f", item.getUnitPrice()), Element.ALIGN_RIGHT));
-            table.addCell(bodyCell("$" + String.format("%.2f", item.getLineTotal()), Element.ALIGN_RIGHT));
+            table.addCell(bodyCell(formatCurrency(item.getUnitPrice()), Element.ALIGN_RIGHT));
+            table.addCell(bodyCell(formatCurrency(item.getLineTotal()), Element.ALIGN_RIGHT));
         }
         return table;
+    }
+
+    static String formatCurrency(BigDecimal amount) {
+        return "$" + String.format(Locale.US, "%.2f", amount != null ? amount : BigDecimal.ZERO);
     }
 
     private PdfPTable createPackingSlipTable(OrderResponseDto order) {

@@ -17,6 +17,7 @@ import com.inventory.manager.repository.ProductRepository;
 import com.inventory.manager.repository.UserRepository;
 import com.inventory.manager.util.CsvExportUtil;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.security.access.AccessDeniedException;
@@ -130,22 +131,24 @@ public class OrderService {
     @Transactional(readOnly = true)
     public String exportOrdersCsv(Long userId, boolean allOrders, OrderStatus status) {
         Sort sort = Sort.by(Sort.Direction.DESC, "createdAt");
-        List<Order> orders;
-        if (allOrders) {
-            orders = status != null
-                    ? orderRepository.findByStatus(status, sort)
-                    : orderRepository.findAll(sort);
-        } else {
-            orders = status != null
-                    ? orderRepository.findByUserIdAndStatus(userId, status, sort)
-                    : orderRepository.findByUserId(userId, sort);
-        }
-        List<List<Object>> rows = orders.stream()
-                .map(o -> {
+        return CsvExportUtil.exportBatched(
+                List.of("Order ID", "Customer", "Status", "Total Amount", "Item Lines", "Items", "Created At"),
+                page -> {
+                    Pageable pageable = PageRequest.of(page, CsvExportUtil.DEFAULT_BATCH_SIZE, sort);
+                    if (allOrders) {
+                        return status != null
+                                ? orderRepository.findByStatus(status, pageable)
+                                : orderRepository.findAll(pageable);
+                    }
+                    return status != null
+                            ? orderRepository.findByUserIdAndStatus(userId, status, pageable)
+                            : orderRepository.findByUserId(userId, pageable);
+                },
+                o -> {
                     String itemsSummary = o.getItems().stream()
                             .map(i -> i.getProduct().getSku() + " x" + i.getQuantity())
                             .collect(Collectors.joining("; "));
-                    return List.<Object>of(
+                    return List.of(
                             o.getId(),
                             o.getUser().getUsername(),
                             o.getStatus().name(),
@@ -154,11 +157,7 @@ public class OrderService {
                             itemsSummary,
                             o.getCreatedAt()
                     );
-                })
-                .toList();
-        return CsvExportUtil.toCsv(
-                List.of("Order ID", "Customer", "Status", "Total Amount", "Item Lines", "Items", "Created At"),
-                rows
+                }
         );
     }
 

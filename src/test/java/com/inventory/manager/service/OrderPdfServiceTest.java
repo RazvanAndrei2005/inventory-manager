@@ -9,6 +9,7 @@ import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
+import java.util.Locale;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -46,5 +47,16 @@ class OrderPdfServiceTest {
 
         assertThat(pdf.length).isGreaterThan(500);
         assertThat(new String(pdf, 0, 5, StandardCharsets.US_ASCII)).isEqualTo("%PDF-");
+    }
+
+    @Test
+    void formatCurrency_usesDotDecimalSeparatorRegardlessOfJvmLocale() {
+        Locale previous = Locale.getDefault();
+        try {
+            Locale.setDefault(Locale.GERMANY);
+            assertThat(OrderPdfService.formatCurrency(new BigDecimal("1050.50"))).isEqualTo("$1050.50");
+        } finally {
+            Locale.setDefault(previous);
+        }
     }
 }
