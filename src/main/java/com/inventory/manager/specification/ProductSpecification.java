@@ -8,13 +8,18 @@ import java.math.BigDecimal;
 public class ProductSpecification {
 
     public static Specification<Product> hasName(String name) {
+        String escaped = name.trim().toLowerCase()
+                .replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_");
         return (root, query, cb) ->
-                cb.like(cb.lower(root.get("name")), "%" + name.toLowerCase() + "%");
+                cb.like(cb.lower(root.get("name")), "%" + escaped + "%", '\\');
     }
 
     public static Specification<Product> hasSku(String sku) {
+        String trimmed = sku.trim();
         return (root, query, cb) ->
-                cb.equal(root.get("sku"), sku);
+                cb.equal(root.get("sku"), trimmed);
     }
 
     public static Specification<Product> hasMinPrice(BigDecimal minPrice) {

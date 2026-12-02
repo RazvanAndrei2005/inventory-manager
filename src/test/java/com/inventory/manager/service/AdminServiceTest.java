@@ -179,4 +179,16 @@ class AdminServiceTest {
         assertThat(dto.getTargetUserId()).isEqualTo(2L);
         assertThat(dto.getCreatedAt()).isEqualTo(now);
     }
+
+    @Test
+    void updateUserRoleAndStatus_skipSaveAndAudit_whenValueUnchanged() {
+        User user = new User(2L, "alice", "alice@example.com", "pw", Role.ROLE_USER, true);
+        when(userRepository.findById(2L)).thenReturn(Optional.of(user));
+
+        adminService.updateUserRole(1L, 2L, Role.ROLE_USER);
+        adminService.updateUserStatus(1L, 2L, true);
+
+        verify(userRepository, never()).save(any());
+        verify(adminAuditLogRepository, never()).save(any());
+    }
 }

@@ -45,14 +45,16 @@ public class ProductService {
 
     @Transactional
     public ProductResponseDto createProduct(ProductRequestDto productRequestDto) {
-        if (productRepository.existsBySku(productRequestDto.getSku())) {
-            throw new DuplicateResourceException("Product with SKU '" + productRequestDto.getSku() + "' already exists");
+        String sku = productRequestDto.getSku().trim();
+        String name = productRequestDto.getName().trim();
+        if (productRepository.existsBySku(sku)) {
+            throw new DuplicateResourceException("Product with SKU '" + sku + "' already exists");
         }
         Category category = categoryRepository.findById(productRequestDto.getCategoryId())
                 .orElseThrow(() -> new ResourceNotFoundException("Category not found with id: " + productRequestDto.getCategoryId()));
         Product product = new Product();
-        product.setSku(productRequestDto.getSku());
-        product.setName(productRequestDto.getName());
+        product.setSku(sku);
+        product.setName(name);
         product.setPrice(productRequestDto.getPrice());
         product.setStockQuantity(productRequestDto.getStockQuantity());
         product.setCategory(category);
@@ -135,15 +137,17 @@ public class ProductService {
     public ProductResponseDto updateProduct(Long id, ProductRequestDto productRequestDto) {
         Product product = productRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Product not found with id: " + id));
-        if (!product.getSku().equals(productRequestDto.getSku())
-                && productRepository.existsBySku(productRequestDto.getSku())) {
-            throw new DuplicateResourceException("SKU '" + productRequestDto.getSku() + "' is already taken by another product!");
+        String sku = productRequestDto.getSku().trim();
+        String name = productRequestDto.getName().trim();
+        if (!product.getSku().equals(sku)
+                && productRepository.existsBySku(sku)) {
+            throw new DuplicateResourceException("SKU '" + sku + "' is already taken by another product!");
         }
         Category category = categoryRepository.findById(productRequestDto.getCategoryId())
                 .orElseThrow(() -> new ResourceNotFoundException("Category not found with id: " + productRequestDto.getCategoryId()));
         int previousStock = product.getStockQuantity();
-        product.setName(productRequestDto.getName());
-        product.setSku(productRequestDto.getSku());
+        product.setName(name);
+        product.setSku(sku);
         product.setPrice(productRequestDto.getPrice());
         product.setStockQuantity(productRequestDto.getStockQuantity());
         product.setCategory(category);

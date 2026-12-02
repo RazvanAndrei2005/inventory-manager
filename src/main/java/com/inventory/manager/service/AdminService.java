@@ -52,6 +52,9 @@ public class AdminService {
         }
         User user = findUser(userId);
         Role previousRole = user.getRole();
+        if (previousRole == newRole) {
+            return toDto(user);
+        }
         user.setRole(newRole);
         User saved = userRepository.save(user);
         recordAudit(
@@ -70,6 +73,9 @@ public class AdminService {
         }
         User user = findUser(userId);
         boolean previousEnabled = user.isEnabled();
+        if (previousEnabled == enabled) {
+            return toDto(user);
+        }
         user.setEnabled(enabled);
         User saved = userRepository.save(user);
         if (!enabled) {
