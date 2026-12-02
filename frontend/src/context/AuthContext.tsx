@@ -6,6 +6,7 @@ import {
   apiFetch,
   clearStoredTokens,
   getStoredTokens,
+  onAuthExpired,
   setStoredTokens,
 } from "@/lib/api";
 import type { JwtResponse, UserResponse } from "@/types/api";
@@ -50,6 +51,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     void refreshProfile();
   }, [refreshProfile]);
 
+  useEffect(() => {
+    return onAuthExpired(() => {
+      setUser(null);
+      router.replace("/login");
+    });
+  }, [router]);
+
   const login = async (username: string, password: string) => {
     const data = await apiFetch<JwtResponse>("/api/auth/login", {
       method: "POST",
@@ -76,7 +84,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       try {
         await apiFetch<void>("/api/auth/logout", {
           method: "POST",
-          skipAuth: true,
+          skipRefresh: true,
           body: JSON.stringify({ refreshToken }),
         });
       } catch {

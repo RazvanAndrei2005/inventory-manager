@@ -141,9 +141,32 @@ export async function setupApi(page: Page): Promise<void> {
         if (!record.user.enabled) {
           return json(route, { status: 403, error: "Forbidden", message: "Account is disabled" }, 403);
         }
-        const accessToken = `e2e-access-${record.user.username}`;
-        const refreshToken = `e2e-refresh-${record.user.username}`;
+        const accessToken = `e2e-access-${record.user.username}-${Date.now()}`;
+        const refreshToken = `e2e-refresh-${record.user.username}-${Date.now()}`;
         tokenToUsername.set(accessToken, record.user.username);
+        tokenToUsername.set(refreshToken, record.user.username);
+        return json(route, {
+          accessToken,
+          refreshToken,
+          tokenType: "Bearer",
+          expiresIn: 900_000,
+          username: record.user.username,
+          role: record.user.role,
+        });
+      }
+
+      if (path === "/api/auth/refresh" && method === "POST") {
+        const body = request.postDataJSON() as { refreshToken?: string };
+        const username = body.refreshToken ? tokenToUsername.get(body.refreshToken) : undefined;
+        const record = username ? accounts.find((a) => a.user.username === username) : undefined;
+        if (!record || !body.refreshToken) {
+          return json(route, { status: 401, error: "Unauthorized", message: "Invalid refresh token" }, 401);
+        }
+        tokenToUsername.delete(body.refreshToken);
+        const accessToken = `e2e-access-${record.user.username}-${Date.now()}`;
+        const refreshToken = `e2e-refresh-${record.user.username}-${Date.now()}`;
+        tokenToUsername.set(accessToken, record.user.username);
+        tokenToUsername.set(refreshToken, record.user.username);
         return json(route, {
           accessToken,
           refreshToken,
@@ -155,6 +178,14 @@ export async function setupApi(page: Page): Promise<void> {
       }
 
       if (path === "/api/auth/logout" && method === "POST") {
+        const auth = request.headers()["authorization"];
+        if (auth?.startsWith("Bearer ")) {
+          tokenToUsername.delete(auth.slice("Bearer ".length));
+        }
+        const body = request.postDataJSON() as { refreshToken?: string };
+        if (body?.refreshToken) {
+          tokenToUsername.delete(body.refreshToken);
+        }
         return route.fulfill({ status: 204 });
       }
 

@@ -4,8 +4,54 @@ export const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/+$/, "") ||
   "https://inventory-manager-cyfw.onrender.com";
 
-const ACCESS_TOKEN_KEY = "im_access_token";
+const LEGACY_ACCESS_TOKEN_KEY = "im_access_token";
 const REFRESH_TOKEN_KEY = "im_refresh_token";
+const AUTH_CHANNEL_NAME = "im_auth";
+
+let inMemoryAccessToken: string | null = null;
+let authChannel: BroadcastChannel | null = null;
+const authExpiredListeners = new Set<() => void>();
+
+function ensureAuthChannel(): BroadcastChannel | null {
+  if (typeof window === "undefined" || typeof BroadcastChannel === "undefined") {
+    return null;
+  }
+  if (!authChannel) {
+    authChannel = new BroadcastChannel(AUTH_CHANNEL_NAME);
+    authChannel.onmessage = (event: MessageEvent<{ type?: string; accessToken?: string; refreshToken?: string }>) => {
+      const msg = event.data;
+      if (msg?.type === "tokens" && msg.accessToken && msg.refreshToken) {
+        inMemoryAccessToken = msg.accessToken;
+        sessionStorage.setItem(REFRESH_TOKEN_KEY, msg.refreshToken);
+      } else if (msg?.type === "logout") {
+        inMemoryAccessToken = null;
+        sessionStorage.removeItem(REFRESH_TOKEN_KEY);
+        notifyAuthExpired();
+      }
+    };
+  }
+  return authChannel;
+}
+
+function purgeLegacyLocalStorage(): void {
+  if (typeof window === "undefined") return;
+  localStorage.removeItem(LEGACY_ACCESS_TOKEN_KEY);
+  localStorage.removeItem(REFRESH_TOKEN_KEY);
+}
+
+function notifyAuthExpired(): void {
+  for (const listener of authExpiredListeners) {
+    listener();
+  }
+}
+
+export function onAuthExpired(listener: () => void): () => void {
+  ensureAuthChannel();
+  authExpiredListeners.add(listener);
+  return () => {
+    authExpiredListeners.delete(listener);
+  };
+}
 
 export class ApiError extends Error {
   status: number;
@@ -20,22 +66,30 @@ export function getStoredTokens(): { accessToken: string | null; refreshToken: s
   if (typeof window === "undefined") {
     return { accessToken: null, refreshToken: null };
   }
+  purgeLegacyLocalStorage();
+  ensureAuthChannel();
   return {
-    accessToken: localStorage.getItem(ACCESS_TOKEN_KEY),
-    refreshToken: localStorage.getItem(REFRESH_TOKEN_KEY),
+    accessToken: inMemoryAccessToken,
+    refreshToken: sessionStorage.getItem(REFRESH_TOKEN_KEY),
   };
 }
 
 export function setStoredTokens(accessToken: string, refreshToken: string): void {
   if (typeof window === "undefined") return;
-  localStorage.setItem(ACCESS_TOKEN_KEY, accessToken);
-  localStorage.setItem(REFRESH_TOKEN_KEY, refreshToken);
+  purgeLegacyLocalStorage();
+  inMemoryAccessToken = accessToken;
+  sessionStorage.setItem(REFRESH_TOKEN_KEY, refreshToken);
+  ensureAuthChannel()?.postMessage({ type: "tokens", accessToken, refreshToken });
 }
 
-export function clearStoredTokens(): void {
+export function clearStoredTokens(broadcast = true): void {
   if (typeof window === "undefined") return;
-  localStorage.removeItem(ACCESS_TOKEN_KEY);
-  localStorage.removeItem(REFRESH_TOKEN_KEY);
+  purgeLegacyLocalStorage();
+  inMemoryAccessToken = null;
+  sessionStorage.removeItem(REFRESH_TOKEN_KEY);
+  if (broadcast) {
+    ensureAuthChannel()?.postMessage({ type: "logout" });
+  }
 }
 
 let refreshPromise: Promise<JwtResponse | null> | null = null;
@@ -88,11 +142,13 @@ async function parseErrorMessage(res: Response): Promise<string> {
   return `Request failed with status ${res.status}`;
 }
 
-async function fetchWithAuth(
-  path: string,
-  options: RequestInit & { skipAuth?: boolean } = {}
-): Promise<Response> {
-  const { skipAuth = false, headers: customHeaders, ...rest } = options;
+export interface ApiFetchOptions extends RequestInit {
+  skipAuth?: boolean;
+  skipRefresh?: boolean;
+}
+
+async function fetchWithAuth(path: string, options: ApiFetchOptions = {}): Promise<Response> {
+  const { skipAuth = false, skipRefresh = false, headers: customHeaders, ...rest } = options;
 
   const buildHeaders = (token: string | null): HeadersInit => ({
     ...(rest.body ? { "Content-Type": "application/json" } : {}),
@@ -100,19 +156,27 @@ async function fetchWithAuth(
     ...(customHeaders as Record<string, string>),
   });
 
-  const { accessToken } = getStoredTokens();
+  let { accessToken } = getStoredTokens();
+  const { refreshToken } = getStoredTokens();
+  if (!skipAuth && !skipRefresh && !accessToken && refreshToken) {
+    const refreshed = await refreshAccessToken();
+    accessToken = refreshed?.accessToken ?? null;
+  }
+
   let res = await fetch(`${API_BASE_URL}${path}`, {
     ...rest,
     headers: buildHeaders(accessToken),
   });
 
-  if (res.status === 401 && !skipAuth) {
+  if (res.status === 401 && !skipAuth && !skipRefresh) {
     const refreshed = await refreshAccessToken();
     if (refreshed) {
       res = await fetch(`${API_BASE_URL}${path}`, {
         ...rest,
         headers: buildHeaders(refreshed.accessToken),
       });
+    } else {
+      notifyAuthExpired();
     }
   }
 
@@ -124,10 +188,7 @@ async function fetchWithAuth(
   return res;
 }
 
-export async function apiFetch<T>(
-  path: string,
-  options: RequestInit & { skipAuth?: boolean } = {}
-): Promise<T> {
+export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): Promise<T> {
   const res = await fetchWithAuth(path, options);
 
   if (res.status === 204) {
