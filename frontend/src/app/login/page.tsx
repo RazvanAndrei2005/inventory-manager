@@ -51,6 +51,7 @@ export default function LoginPage() {
             <input
               type="text"
               required
+              maxLength={50}
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               placeholder="Enter username"
@@ -62,6 +63,7 @@ export default function LoginPage() {
             <input
               type="password"
               required
+              maxLength={128}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Enter password"
