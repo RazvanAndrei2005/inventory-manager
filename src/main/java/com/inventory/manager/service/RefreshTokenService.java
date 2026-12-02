@@ -46,7 +46,7 @@ public class RefreshTokenService {
 
     @Transactional(noRollbackFor = {InvalidTokenException.class, DisabledException.class})
     public IssuedRefreshToken rotateRefreshToken(String rawToken) {
-        RefreshToken existing = refreshTokenRepository.findByToken(hashToken(rawToken))
+        RefreshToken existing = refreshTokenRepository.findByTokenForUpdate(hashToken(rawToken))
                 .orElseThrow(() -> new InvalidTokenException("Invalid refresh token"));
 
         if (existing.isRevoked()) {
@@ -74,7 +74,7 @@ public class RefreshTokenService {
 
     @Transactional
     public void revokeRefreshToken(String rawToken) {
-        RefreshToken existing = refreshTokenRepository.findByToken(hashToken(rawToken))
+        RefreshToken existing = refreshTokenRepository.findByTokenForUpdate(hashToken(rawToken))
                 .orElseThrow(() -> new InvalidTokenException("Invalid refresh token"));
         existing.setRevoked(true);
         refreshTokenRepository.save(existing);

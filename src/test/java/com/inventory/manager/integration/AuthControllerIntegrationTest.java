@@ -13,6 +13,7 @@ import tools.jackson.databind.JsonNode;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.notNullValue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -168,18 +169,25 @@ class AuthControllerIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
-    void logout_revokesRefreshToken_andBlocksSubsequentRefresh() throws Exception {
+    void logout_revokesRefreshTokenAndAccessToken_andBlocksSubsequentRequests() throws Exception {
         String loginBody = mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new LoginRequestDto("admin", "admin123"))))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
-        String refreshToken = objectMapper.readTree(loginBody).get("refreshToken").asString();
+        JsonNode loginJson = objectMapper.readTree(loginBody);
+        String accessToken = loginJson.get("accessToken").asString();
+        String refreshToken = loginJson.get("refreshToken").asString();
 
         mockMvc.perform(post("/api/auth/logout")
+                        .header("Authorization", "Bearer " + accessToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new RefreshTokenRequestDto(refreshToken))))
                 .andExpect(status().isNoContent());
+
+        mockMvc.perform(get("/api/users/me")
+                        .header("Authorization", "Bearer " + accessToken))
+                .andExpect(status().isUnauthorized());
 
         mockMvc.perform(post("/api/auth/refresh")
                         .contentType(MediaType.APPLICATION_JSON)

@@ -65,7 +65,7 @@ class RefreshTokenServiceTest {
         String oldHash = RefreshTokenService.hashToken("old-token");
         RefreshToken existing = new RefreshToken(10L, oldHash, user, Instant.now().plusSeconds(3600), false, Instant.now());
 
-        when(refreshTokenRepository.findByToken(oldHash)).thenReturn(Optional.of(existing));
+        when(refreshTokenRepository.findByTokenForUpdate(oldHash)).thenReturn(Optional.of(existing));
         when(refreshTokenRepository.save(any(RefreshToken.class))).thenAnswer(inv -> inv.getArgument(0));
 
         RefreshTokenService.IssuedRefreshToken rotated = refreshTokenService.rotateRefreshToken("old-token");
@@ -80,7 +80,7 @@ class RefreshTokenServiceTest {
         User user = sampleUser(true);
         String revokedHash = RefreshTokenService.hashToken("revoked-token");
         RefreshToken revoked = new RefreshToken(10L, revokedHash, user, Instant.now().plusSeconds(3600), true, Instant.now());
-        when(refreshTokenRepository.findByToken(revokedHash)).thenReturn(Optional.of(revoked));
+        when(refreshTokenRepository.findByTokenForUpdate(revokedHash)).thenReturn(Optional.of(revoked));
 
         assertThatThrownBy(() -> refreshTokenService.rotateRefreshToken("revoked-token"))
                 .isInstanceOf(InvalidTokenException.class)
@@ -94,7 +94,7 @@ class RefreshTokenServiceTest {
         User user = sampleUser(true);
         String expiredHash = RefreshTokenService.hashToken("expired-token");
         RefreshToken expired = new RefreshToken(10L, expiredHash, user, Instant.now().minusSeconds(10), false, Instant.now().minusSeconds(100));
-        when(refreshTokenRepository.findByToken(expiredHash)).thenReturn(Optional.of(expired));
+        when(refreshTokenRepository.findByTokenForUpdate(expiredHash)).thenReturn(Optional.of(expired));
 
         assertThatThrownBy(() -> refreshTokenService.rotateRefreshToken("expired-token"))
                 .isInstanceOf(InvalidTokenException.class)
@@ -109,7 +109,7 @@ class RefreshTokenServiceTest {
         User disabledUser = sampleUser(false);
         String hash = RefreshTokenService.hashToken("tok");
         RefreshToken existing = new RefreshToken(10L, hash, disabledUser, Instant.now().plusSeconds(3600), false, Instant.now());
-        when(refreshTokenRepository.findByToken(hash)).thenReturn(Optional.of(existing));
+        when(refreshTokenRepository.findByTokenForUpdate(hash)).thenReturn(Optional.of(existing));
 
         assertThatThrownBy(() -> refreshTokenService.rotateRefreshToken("tok"))
                 .isInstanceOf(DisabledException.class);
@@ -122,8 +122,8 @@ class RefreshTokenServiceTest {
         User user = sampleUser(true);
         String hash = RefreshTokenService.hashToken("tok");
         RefreshToken existing = new RefreshToken(10L, hash, user, Instant.now().plusSeconds(3600), false, Instant.now());
-        when(refreshTokenRepository.findByToken(hash)).thenReturn(Optional.of(existing));
-        when(refreshTokenRepository.findByToken(RefreshTokenService.hashToken("missing"))).thenReturn(Optional.empty());
+        when(refreshTokenRepository.findByTokenForUpdate(hash)).thenReturn(Optional.of(existing));
+        when(refreshTokenRepository.findByTokenForUpdate(RefreshTokenService.hashToken("missing"))).thenReturn(Optional.empty());
 
         refreshTokenService.revokeRefreshToken("tok");
         assertThat(existing.isRevoked()).isTrue();

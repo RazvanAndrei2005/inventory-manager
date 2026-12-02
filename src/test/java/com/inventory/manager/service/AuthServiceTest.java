@@ -10,6 +10,7 @@ import com.inventory.manager.exception.DuplicateResourceException;
 import com.inventory.manager.repository.UserRepository;
 import com.inventory.manager.security.CustomUserDetails;
 import com.inventory.manager.security.JwtTokenProvider;
+import com.inventory.manager.security.RevokedAccessTokenService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -48,6 +49,9 @@ class AuthServiceTest {
 
     @Mock
     private RefreshTokenService refreshTokenService;
+
+    @Mock
+    private RevokedAccessTokenService revokedAccessTokenService;
 
     @InjectMocks
     private AuthService authService;
@@ -156,8 +160,9 @@ class AuthServiceTest {
     }
 
     @Test
-    void logout_revokesRefreshToken() {
-        authService.logout(new RefreshTokenRequestDto("refresh-123"));
+    void logout_revokesRefreshTokenAndAccessToken() {
+        authService.logout(new RefreshTokenRequestDto("refresh-123"), "access-abc");
         verify(refreshTokenService).revokeRefreshToken("refresh-123");
+        verify(revokedAccessTokenService).revokeToken("access-abc");
     }
 }

@@ -10,6 +10,7 @@ import com.inventory.manager.exception.InvalidTokenException;
 import com.inventory.manager.repository.UserRepository;
 import com.inventory.manager.security.CustomUserDetails;
 import com.inventory.manager.security.JwtTokenProvider;
+import com.inventory.manager.security.RevokedAccessTokenService;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.DisabledException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -29,17 +30,20 @@ public class AuthService {
     private final AuthenticationManager authenticationManager;
     private final JwtTokenProvider jwtTokenProvider;
     private final RefreshTokenService refreshTokenService;
+    private final RevokedAccessTokenService revokedAccessTokenService;
 
     public AuthService(UserRepository userRepository,
                        PasswordEncoder passwordEncoder,
                        AuthenticationManager authenticationManager,
                        JwtTokenProvider jwtTokenProvider,
-                       RefreshTokenService refreshTokenService) {
+                       RefreshTokenService refreshTokenService,
+                       RevokedAccessTokenService revokedAccessTokenService) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.authenticationManager = authenticationManager;
         this.jwtTokenProvider = jwtTokenProvider;
         this.refreshTokenService = refreshTokenService;
+        this.revokedAccessTokenService = revokedAccessTokenService;
     }
 
     @Transactional
@@ -105,6 +109,14 @@ public class AuthService {
 
     @Transactional
     public void logout(RefreshTokenRequestDto request) {
+        logout(request, null);
+    }
+
+    @Transactional
+    public void logout(RefreshTokenRequestDto request, String accessToken) {
         refreshTokenService.revokeRefreshToken(request.getRefreshToken());
+        if (accessToken != null && !accessToken.isBlank()) {
+            revokedAccessTokenService.revokeToken(accessToken);
+        }
     }
 }
