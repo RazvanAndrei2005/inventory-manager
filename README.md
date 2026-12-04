@@ -58,6 +58,7 @@ flowchart LR
 * **Product Management**: Full CRUD, restocking endpoint (rejects quantities `<= 0`), and low-stock queries.
 * **Stock Movements & Audit Log**: Automatically records `INITIAL_STOCK`, `RESTOCK`, `SALE`, and `ADJUSTMENT` movements on product/order changes, plus manual adjustments via `POST /api/stock-movements/adjustments` and filtered history queries (`GET /api/stock-movements`).
 * **Order Management**: Create orders with automatic stock deduction and purchase-time price capture, enforce the status flow (`PENDING` → `CONFIRMED` → `SHIPPED` → `DELIVERED`, or `CANCELLED`), and restore stock on cancellation.
+* **Dashboard Analytics & Charts**: Live KPI cards, interactive `7D` / `14D` / `30D` daily revenue & order-volume bar chart, order status donut breakdown, inventory valuation, and top-selling product rankings (`GET /api/analytics/summary`, automatically scoped to `store` for `ADMIN` / `MANAGER` and `my` for `USER`).
 * **CSV & PDF Exports / Invoices**: Download filtered CSV reports (`products.csv`, `stock-movements.csv`, `orders.csv`) with RFC-4180 escaping and spreadsheet formula neutralization, or generate OpenPDF invoices (`order-{id}-invoice.pdf`) and packing slips (`order-{id}-packing-slip.pdf`) per order.
 * **Dynamic Filtering**: Filter products by name, SKU, price range, category, and stock range using JPA Specifications.
 * **Pagination & Sorting**: Paginated responses via `Pageable`, integrated with Swagger through `@ParameterObject`.
@@ -80,8 +81,8 @@ Layered architecture under `com.inventory.manager`:
 | `entity` | `User`, `Product`, `Category`, `Role`, `StockMovement`, `StockMovementType`, `Order`, `OrderItem`, `OrderStatus`, `RefreshToken`, `AdminAuditLog`, `AdminActionType` |
 | `repository` | `UserRepository`, `ProductRepository`, `CategoryRepository`, `StockMovementRepository`, `OrderRepository`, `OrderItemRepository`, `RefreshTokenRepository`, `AdminAuditLogRepository` |
 | `dto` | Request/response DTOs for all resources |
-| `service` | `AuthService`, `RefreshTokenService`, `UserService`, `AdminService`, `ProductService`, `CategoryService`, `StockMovementService`, `OrderService`, `OrderPdfService` |
-| `controller` | `AuthController`, `UserController`, `AdminController`, `AdminAuditLogController`, `ProductController`, `CategoryController`, `StockMovementController`, `OrderController`, `HealthController` |
+| `service` | `AuthService`, `RefreshTokenService`, `UserService`, `AdminService`, `AnalyticsService`, `ProductService`, `CategoryService`, `StockMovementService`, `OrderService`, `OrderPdfService` |
+| `controller` | `AuthController`, `UserController`, `AdminController`, `AdminAuditLogController`, `AnalyticsController`, `ProductController`, `CategoryController`, `StockMovementController`, `OrderController`, `HealthController` |
 | `security` | `SecurityConfig`, `JwtTokenProvider`, `JwtAuthenticationFilter`, `AuthRateLimitFilter`, `CustomUserDetails`, entry point & access denied handlers |
 | `specification` | `ProductSpecification`, `StockMovementSpecification`, `AdminAuditLogSpecification` (dynamic filtering) |
 | `util` | `CsvExportUtil`, `ExportResponseUtil` (CSV formatting & attachment response helpers) |
@@ -273,6 +274,12 @@ All routes require a valid JWT except `/api/auth/**` and Swagger UI (`/v3/api-do
 | `PATCH` | `/api/orders/{id}/status` | Advance order status (`ADMIN` / `MANAGER`; rejects invalid transitions) |
 | `POST` | `/api/orders/{id}/cancel` | Cancel a `PENDING` or `CONFIRMED` order (owner or `ADMIN` / `MANAGER`; restores stock) |
 
+### Analytics (`/api/analytics`)
+
+| Method | Endpoint | Description |
+| --- | --- | --- |
+| `GET` | `/api/analytics/summary` | Dashboard summary (`days` = `1..90`, default `14`; `scope` = `store` for `ADMIN` / `MANAGER` or `my` for personal analytics) |
+
 ---
 
 ## ⚠️ Error Format
@@ -306,7 +313,8 @@ All errors return a consistent `ErrorResponseDto` structure:
 | Refresh tokens | ✅ Done |
 | CSV & PDF export (reports, invoices, packing slips) | ✅ Done |
 | Admin audit log (role & status changes) | ✅ Done |
-| Frontend Playwright E2E tests (login, product, order, cancel) | ✅ Done |
+| Frontend Playwright E2E tests (login, product, order, cancel, analytics) | ✅ Done |
+| Dashboard analytics & interactive charts | ✅ Done |
 
 ---
 

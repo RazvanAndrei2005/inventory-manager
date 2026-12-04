@@ -1,11 +1,14 @@
 import type { Page, Route } from "@playwright/test";
 import type {
   AdminAuditLog,
+  AnalyticsSummary,
   Category,
   Order,
+  OrderStatus,
   Product,
   Role,
   StockMovement,
+  TopProduct,
   UserResponse,
 } from "../../src/types/api";
 
@@ -361,6 +364,99 @@ export async function setupApi(page: Page): Promise<void> {
         const actionQ = url.searchParams.get("action") || "";
         const filtered = auditLogs.filter((l) => (actionQ ? l.action === actionQ : true));
         return json(route, paginate(filtered, url));
+      }
+
+      if (path === "/api/analytics/summary" && method === "GET") {
+        const isPrivileged = actor.role === "ROLE_ADMIN" || actor.role === "ROLE_MANAGER";
+        const requestedScope = url.searchParams.get("scope");
+        const scope: "store" | "my" =
+          requestedScope === "store" || requestedScope === "my"
+            ? requestedScope
+            : isPrivileged
+              ? "store"
+              : "my";
+        if (scope === "store" && !isPrivileged) {
+          return json(route, { status: 403, message: "Access denied" }, 403);
+        }
+
+        const days = Number(url.searchParams.get("days") || "14");
+        const scopedOrders = scope === "store" ? orders : orders.filter((o) => o.userId === actor.id);
+        const activeOrders = scopedOrders.filter((o) => o.status !== "CANCELLED");
+
+        const inventoryValue = Number(
+          products.reduce((sum, p) => sum + p.price * p.stockQuantity, 0).toFixed(2)
+        );
+        const totalStockUnits = products.reduce((sum, p) => sum + p.stockQuantity, 0);
+        const lowStockCount = products.filter((p) => p.stockQuantity <= 5).length;
+        const totalRevenue = Number(
+          activeOrders.reduce((sum, o) => sum + o.totalAmount, 0).toFixed(2)
+        );
+
+        const today = new Date();
+        const dailyRevenue = Array.from({ length: days }, (_, idx) => {
+          const d = new Date(
+            Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() - (days - 1 - idx))
+          );
+          const dateStr = d.toISOString().slice(0, 10);
+          const dayOrders = activeOrders.filter((o) => o.createdAt.slice(0, 10) === dateStr);
+          const rev = Number(dayOrders.reduce((sum, o) => sum + o.totalAmount, 0).toFixed(2));
+          return { date: dateStr, revenue: rev, orderCount: dayOrders.length };
+        });
+
+        const windowRevenue = Number(
+          dailyRevenue.reduce((sum, p) => sum + p.revenue, 0).toFixed(2)
+        );
+
+        const allStatuses: OrderStatus[] = [
+          "PENDING",
+          "CONFIRMED",
+          "SHIPPED",
+          "DELIVERED",
+          "CANCELLED",
+        ];
+        const ordersByStatus = allStatuses.map((status) => ({
+          status,
+          count: scopedOrders.filter((o) => o.status === status).length,
+        }));
+
+        const productAgg = new Map<number, TopProduct>();
+        for (const order of activeOrders) {
+          for (const item of order.items) {
+            const existing = productAgg.get(item.productId);
+            if (existing) {
+              existing.unitsSold += item.quantity;
+              existing.revenue = Number((existing.revenue + item.lineTotal).toFixed(2));
+            } else {
+              productAgg.set(item.productId, {
+                productId: item.productId,
+                productName: item.productName,
+                productSku: item.productSku,
+                unitsSold: item.quantity,
+                revenue: Number(item.lineTotal.toFixed(2)),
+              });
+            }
+          }
+        }
+        const topProducts = Array.from(productAgg.values())
+          .sort((a, b) => b.unitsSold - a.unitsSold || b.revenue - a.revenue)
+          .slice(0, 5);
+
+        const body: AnalyticsSummary = {
+          scope,
+          days,
+          totalProducts: products.length,
+          totalCategories: categories.length,
+          totalStockUnits,
+          inventoryValue,
+          lowStockCount,
+          totalOrders: scopedOrders.length,
+          totalRevenue,
+          windowRevenue,
+          dailyRevenue,
+          ordersByStatus,
+          topProducts,
+        };
+        return json(route, body);
       }
 
       return json(route, { status: 404, message: `Unhandled route: ${method} ${path}` }, 404);

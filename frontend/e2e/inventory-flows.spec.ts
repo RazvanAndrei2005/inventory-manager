@@ -154,4 +154,32 @@ test.describe("Inventory Manager E2E Flows", () => {
       .filter({ visible: true });
     await expect(productRow).toContainText("10");
   });
+
+  test("dashboard analytics: updates revenue trend, status breakdown, and top products after placing order", async ({ page }) => {
+    await signInAsAdmin(page);
+
+    await expect(page.getByText("Inventory Value")).toBeVisible();
+    await expect(page.getByText("$1,460.00")).toBeVisible();
+
+    // Place an order for 2 Mechanical Keyboards ($240.00)
+    await page.getByRole("navigation").getByRole("link", { name: "Orders", exact: true }).click();
+    await expect(page).toHaveURL("/orders");
+    await page.getByRole("button", { name: "Place Order" }).click();
+    const modal = page.locator("div.fixed").filter({ hasText: "Place New Order" });
+    await modal.locator("select").selectOption({ index: 1 });
+    await modal.locator('input[type="number"]').fill("2");
+    await modal.getByRole("button", { name: "Submit Order" }).click();
+    await expect(modal).toBeHidden();
+
+    // Return to Dashboard and verify live analytics & 7D/30D window switcher
+    await page.getByRole("navigation").getByRole("link", { name: "Dashboard", exact: true }).click();
+    await expect(page).toHaveURL("/");
+    await expect(page.getByRole("heading", { name: "Revenue Trend (Last 14 Days)" })).toBeVisible();
+    await expect(page.getByRole("link", { name: /Net Revenue/ })).toContainText("$240.00");
+    await expect(page.getByText("Top-Selling Products")).toBeVisible();
+    await expect(page.getByText("2 units")).toBeVisible();
+
+    await page.getByRole("group", { name: "Analytics time window" }).getByRole("button", { name: "7D" }).click();
+    await expect(page.getByRole("heading", { name: "Revenue Trend (Last 7 Days)" })).toBeVisible();
+  });
 });
