@@ -102,3 +102,38 @@ export interface Order {
   createdAt: string;
   updatedAt: string;
 }
+
+export interface DailyRevenuePoint {
+  date: string;
+  revenue: number;
+  orderCount: number;
+}
+
+export interface OrderStatusCount {
+  status: OrderStatus;
+  count: number;
+}
+
+export interface TopProduct {
+  productId: number;
+  productName: string;
+  productSku: string;
+  unitsSold: number;
+  revenue: number;
+}
+
+export interface AnalyticsSummary {
+  scope: "store" | "my";
+  days: number;
+  totalProducts: number;
+  totalCategories: number;
+  totalStockUnits: number;
+  inventoryValue: number;
+  lowStockCount: number;
+  totalOrders: number;
+  totalRevenue: number;
+  windowRevenue: number;
+  dailyRevenue: DailyRevenuePoint[];
+  ordersByStatus: OrderStatusCount[];
+  topProducts: TopProduct[];
+}
