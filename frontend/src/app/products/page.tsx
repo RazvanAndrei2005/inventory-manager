@@ -74,7 +74,9 @@ export default function ProductsPage() {
   };
 
   useEffect(() => {
-    void loadProducts();
+    queueMicrotask(() => {
+      void loadProducts();
+    });
   }, [loadProducts]);
 
   useEffect(() => {

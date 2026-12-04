@@ -71,7 +71,9 @@ export default function StockMovementsPage() {
   };
 
   useEffect(() => {
-    void load();
+    queueMicrotask(() => {
+      void load();
+    });
   }, [load]);
 
   const loadProducts = useCallback(async () => {
@@ -84,7 +86,9 @@ export default function StockMovementsPage() {
   }, []);
 
   useEffect(() => {
-    void loadProducts();
+    queueMicrotask(() => {
+      void loadProducts();
+    });
   }, [loadProducts]);
 
   const handleAdjust = async (e: React.FormEvent) => {

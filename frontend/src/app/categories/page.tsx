@@ -34,7 +34,9 @@ export default function CategoriesPage() {
   }, [page]);
 
   useEffect(() => {
-    void load();
+    queueMicrotask(() => {
+      void load();
+    });
   }, [load]);
 
   const openCreate = () => {

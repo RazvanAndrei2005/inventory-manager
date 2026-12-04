@@ -97,7 +97,6 @@ export async function setupApi(page: Page): Promise<void> {
   let nextProductId = 3;
   let nextOrderId = 101;
   let nextItemId = 1;
-  let nextMovementId = 1;
   let nextAuditId = 1;
 
   const tokenToUsername = new Map<string, string>();
@@ -364,7 +363,6 @@ export async function setupApi(page: Page): Promise<void> {
         return json(route, paginate(filtered, url));
       }
 
-      void nextMovementId;
       return json(route, { status: 404, message: `Unhandled route: ${method} ${path}` }, 404);
     }
   );

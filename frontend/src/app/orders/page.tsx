@@ -67,11 +67,15 @@ export default function OrdersPage() {
   }, []);
 
   useEffect(() => {
-    void loadOrders();
+    queueMicrotask(() => {
+      void loadOrders();
+    });
   }, [loadOrders]);
 
   useEffect(() => {
-    void loadProducts();
+    queueMicrotask(() => {
+      void loadProducts();
+    });
   }, [loadProducts]);
 
   const handleAdvanceStatus = async (order: Order, nextStatus: OrderStatus) => {

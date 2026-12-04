@@ -48,7 +48,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    void refreshProfile();
+    queueMicrotask(() => {
+      void refreshProfile();
+    });
   }, [refreshProfile]);
 
   useEffect(() => {

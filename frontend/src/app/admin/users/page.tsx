@@ -56,11 +56,15 @@ export default function AdminUsersPage() {
   }, [isAdmin, auditPage, actionFilter]);
 
   useEffect(() => {
-    void load();
+    queueMicrotask(() => {
+      void load();
+    });
   }, [load]);
 
   useEffect(() => {
-    void loadAuditLogs();
+    queueMicrotask(() => {
+      void loadAuditLogs();
+    });
   }, [loadAuditLogs]);
 
   const handleRoleChange = async (target: UserResponse, role: Role) => {
