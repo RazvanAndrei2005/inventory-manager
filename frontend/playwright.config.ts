@@ -7,6 +7,11 @@ const apiUrl =
     ? process.env.E2E_API_URL || process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8080"
     : baseURL;
 
+const startCommand =
+  process.env.PLAYWRIGHT_PREBUILT === "true"
+    ? `npm run start -- --hostname 127.0.0.1 --port ${port}`
+    : `npm run build && npm run start -- --hostname 127.0.0.1 --port ${port}`;
+
 export default defineConfig({
   testDir: "./e2e",
   fullyParallel: false,
@@ -27,7 +32,7 @@ export default defineConfig({
   webServer: process.env.PLAYWRIGHT_SKIP_WEBSERVER
     ? undefined
     : {
-        command: `npm run build && npm run start -- --hostname 127.0.0.1 --port ${port}`,
+        command: startCommand,
         url: baseURL,
         reuseExistingServer: false,
         timeout: 120_000,
