@@ -42,7 +42,7 @@ flowchart LR
 * **Validation**: Spring Validation (Jakarta Bean Validation)
 * **Documentation**: SpringDoc OpenAPI 3 (Swagger UI)
 * **Testing**: JUnit 5, Mockito, AssertJ, MockMvc, Testcontainers (PostgreSQL), Playwright (Frontend E2E)
-* **CI/CD**: GitHub Actions (Java 25)
+* **CI/CD**: GitHub Actions (Java 25 Maven/Testcontainers + Node 22 ESLint, Next.js build, and Playwright E2E)
 * **Boilerplate reduction**: Lombok
 * **Build Tool**: Maven (`./mvnw` wrapper included)
 * **Containers**: Docker & Docker Compose
@@ -300,7 +300,7 @@ All errors return a consistent `ErrorResponseDto` structure:
 | PostgreSQL + Flyway migration | ✅ Done |
 | Config & secrets hardening, dev/prod/test profiles | ✅ Done |
 | Unit & integration tests (JUnit 5, Mockito, MockMvc, Testcontainers) | ✅ Done |
-| GitHub Actions CI (Java 25) | ✅ Done |
+| GitHub Actions CI (Java 25 backend + Next.js lint/build/Playwright E2E) | ✅ Done |
 | Stock movements | ✅ Done |
 | Orders | ✅ Done |
 | Refresh tokens | ✅ Done |
