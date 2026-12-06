@@ -1,330 +1,310 @@
-# 📦 Inventory Manager REST API
+# 📦 Inventory Manager — Full-Stack Inventory & Order Platform
 
-
-![Status](https://img.shields.io/badge/Status-In%20Progress-yellow?style=flat-square&logo=github)
 [![CI](https://github.com/RazvanAndrei2005/inventory-manager/actions/workflows/ci.yml/badge.svg)](https://github.com/RazvanAndrei2005/inventory-manager/actions/workflows/ci.yml)
+![Status](https://img.shields.io/badge/Status-Live%20Production-10b981?style=flat-square)
+![Java](https://img.shields.io/badge/Java-25-ed8b00?style=flat-square&logo=openjdk&logoColor=white)
+![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.1.1-6db33f?style=flat-square&logo=springboot&logoColor=white)
+![Next.js](https://img.shields.io/badge/Next.js-16.4-000000?style=flat-square&logo=nextdotjs&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169e1?style=flat-square&logo=postgresql&logoColor=white)
+![Playwright](https://img.shields.io/badge/Playwright-E2E%20Tested-2ead33?style=flat-square&logo=playwright&logoColor=white)
 ![License](https://img.shields.io/badge/License-MIT-blue?style=flat-square)
 
-A RESTful backend API built with **Spring Boot 4** and **Java 25** for managing products, product categories, and users in an inventory system. It features stateless **JWT authentication**, **role-based authorization**, dynamic product filtering, pagination, optimistic locking, **PostgreSQL with Flyway migrations**, **Testcontainers** integration tests, **GitHub Actions CI**, and OpenAPI/Swagger documentation.
+A full-stack inventory, order fulfillment, and operations platform built with **Spring Boot 4 (Java 25)**, **Next.js 16 (React 19, TypeScript, Tailwind CSS)**, and **PostgreSQL 16 (Flyway)**.
+
+Designed with production-grade security and data integrity: **rotating SHA-256 refresh tokens with reuse detection**, **in-memory JWT access tokens with immediate logout revocation**, **role-based access control (`ADMIN`, `MANAGER`, `USER`)**, **`@Version` optimistic locking**, **stock & admin audit trails**, **interactive analytics charts**, **RFC-4180 CSV & OpenPDF invoice/packing-slip exports**, **Testcontainers + Playwright E2E suites**, and **`X-Request-Id` MDC observability**.
 
 ---
 
 ## 🌐 Live Deployment
 
-* **Frontend (Next.js on Vercel):** `https://inventorymanager-livid.vercel.app`
-* **Backend API (Spring Boot on Render):** `https://inventory-manager-cyfw.onrender.com`
-* **Health Check:** `GET https://inventory-manager-cyfw.onrender.com/api/health` → `{"status":"UP"}`
-* **Hosting:** **Vercel** (Next.js frontend) + **Render** (Docker, free tier) + **Neon** (serverless PostgreSQL 16)
+| Service | Platform | Live URL |
+| --- | --- | --- |
+| **Web Application (Frontend)** | Vercel (Next.js 16) | [https://inventorymanager-livid.vercel.app](https://inventorymanager-livid.vercel.app) |
+| **REST API (Backend)** | Render (Docker, JRE 25) | [https://inventory-manager-cyfw.onrender.com](https://inventory-manager-cyfw.onrender.com) |
+| **Liveness Probe** | Spring Boot / Actuator | [`GET /api/health`](https://inventory-manager-cyfw.onrender.com/api/health) · [`GET /actuator/health`](https://inventory-manager-cyfw.onrender.com/actuator/health) |
+| **Database** | Neon Serverless PostgreSQL 16 | Pooled JDBC runtime + Unpooled Flyway (`V1`–`V5`) |
 
-> **Cold Start Note:** On Render's free tier, the service spins down after 15 minutes of inactivity. The first request after idle time may take **30–60 seconds** while the container wakes up; subsequent requests respond normally.
+> **Cold Start Note:** Render's free container spins down after 15 minutes of inactivity. The first request after idle time may take **30–60 seconds** while the JVM container boots; subsequent requests respond in milliseconds.
 
 ---
 
-## 🏛️ Architecture
+## 🏛️ System Architecture
+
+### Cloud & Layered Architecture
 
 ```mermaid
 flowchart LR
-    Client["Client / Future Next.js Frontend"] -->|HTTPS + JWT| API["Spring Boot 4 API (Render Docker, Java 25)"]
-    API -->|"DATABASE_URL (Pooled JDBC)"| Neon["Neon PostgreSQL 16"]
-    API -->|"DATABASE_URL_UNPOOLED (Flyway V1-V4)"| Neon
+    subgraph ClientLayer["Client & Edge (Vercel)"]
+        Browser["Browser (React 19 + Tailwind CSS)"]
+        NextApp["Next.js 16 App Router"]
+        Browser <--> NextApp
+    end
+
+    subgraph BackendLayer["Spring Boot 4 API (Render Docker, Java 25)"]
+        ReqId["RequestIdFilter (X-Request-Id + MDC)"]
+        RateLim["AuthRateLimitFilter (Bounded IP Buckets)"]
+        JwtFilt["JwtAuthenticationFilter + Revocation Check"]
+        Ctrl["REST Controllers (@PreAuthorize)"]
+        Svc["Transactional Services + OpenPDF / CSV"]
+        Repo["Spring Data JPA (@EntityGraph + @Lock)"]
+
+        ReqId --> RateLim --> JwtFilt --> Ctrl --> Svc --> Repo
+    end
+
+    subgraph DataLayer["Data & Schema (Neon)"]
+        NeonPool[("Neon PostgreSQL 16 (Pooled JDBC)")]
+        Flyway["Flyway Migrations (V1-V5 Unpooled)"]
+    end
+
+    Browser -->|"HTTPS + Bearer JWT"| ReqId
+    Repo -->|"Optimistic & Pessimistic Locks"| NeonPool
+    Flyway -->|"Schema Validation"| NeonPool
+```
+
+### Authentication Rotation & Order Stock Lifecycle
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant UI as Next.js Client (Memory JWT)
+    participant API as Spring Boot 4 API
+    participant DB as PostgreSQL 16
+
+    User->>UI: Sign In (username, password)
+    UI->>API: POST /api/auth/login
+    API->>DB: Verify BCrypt + store SHA-256 refresh hash
+    API-->>UI: 200 OK (15m accessToken + 7d refreshToken + X-Request-Id)
+
+    User->>UI: Place Order (items)
+    UI->>API: POST /api/orders (Bearer accessToken)
+    API->>DB: Lock/check stock (@Version), deduct qty, lock unitPrice, log SALE movement
+    API-->>UI: 201 Created (Order PENDING)
+
+    Note over UI,API: Access token expires after 15m
+    UI->>API: POST /api/auth/refresh (refreshToken)
+    API->>DB: SELECT ... FOR UPDATE (rotate token or revoke all on reuse)
+    API-->>UI: 200 OK (New accessToken + rotated refreshToken)
 ```
 
 ---
 
-## 🛠️ Tech Stack
+## 🖥️ Application Preview
 
-* **Java**: 25
-* **Framework**: Spring Boot 4.1.1
-* **Security**: Spring Security + JWT (JJWT 0.12.6)
-* **Database**: PostgreSQL 16 (Neon in production, Docker Compose locally)
-* **Migrations**: Flyway (`V1`–`V5`), Hibernate set to `ddl-auto=validate`
-* **ORM & Persistence**: Spring Data JPA / Hibernate
-* **Validation**: Spring Validation (Jakarta Bean Validation)
-* **Documentation**: SpringDoc OpenAPI 3 (Swagger UI)
-* **Testing**: JUnit 5, Mockito, AssertJ, MockMvc, Testcontainers (PostgreSQL), Playwright (Frontend E2E)
-* **CI/CD**: GitHub Actions (Java 25 Maven/Testcontainers + Node 22 ESLint, Next.js build, and Playwright E2E)
-* **Boilerplate reduction**: Lombok
-* **Build Tool**: Maven (`./mvnw` wrapper included)
-* **Containers**: Docker & Docker Compose
+### Interactive Analytics Dashboard (`/`)
+Live store-wide or personal KPIs, interactive `7D` / `14D` / `30D` daily revenue & order volume chart, workflow status donut breakdown, top-selling product leaderboard, and low-stock alerts.
 
----
+![Interactive Analytics Dashboard](docs/dashboard.png)
 
-## ✨ Key Features
+### Order Workflow, CSV Exports & PDF Invoices (`/orders`)
+Purchase-time price locking, status progression (`PENDING` → `CONFIRMED` → `SHIPPED` → `DELIVERED`), stock-restoring cancellations, filtered CSV reports, and per-order OpenPDF invoices & packing slips.
 
-* **Authentication & Authorization**: Register and log in to receive a 15-minute JWT access token and a 7-day refresh token (`POST /api/auth/refresh` for token rotation with reuse detection, `POST /api/auth/logout` for revocation); access is controlled by roles (`ROLE_ADMIN`, `ROLE_MANAGER`, `ROLE_USER`) using `@PreAuthorize`.
-* **User Profile & Administration**: Authenticated users can inspect their profile (`GET /api/users/me`); admins can list, view, change roles, and enable/disable user accounts (with self-modification guards).
-* **Admin Audit Log**: Records every admin role change (`ROLE_CHANGED`) and account enable/disable toggle (`STATUS_CHANGED`) with actor ID/username, target user ID/username, previous/new values, and timestamps (`GET /api/admin/audit-logs`), displayed directly on `/admin/users`.
-* **Category Management**: Full CRUD with a guard that blocks deleting a category that still has products assigned (`409 CONFLICT`).
-* **Product Management**: Full CRUD, restocking endpoint (rejects quantities `<= 0`), and low-stock queries.
-* **Stock Movements & Audit Log**: Automatically records `INITIAL_STOCK`, `RESTOCK`, `SALE`, and `ADJUSTMENT` movements on product/order changes, plus manual adjustments via `POST /api/stock-movements/adjustments` and filtered history queries (`GET /api/stock-movements`).
-* **Order Management**: Create orders with automatic stock deduction and purchase-time price capture, enforce the status flow (`PENDING` → `CONFIRMED` → `SHIPPED` → `DELIVERED`, or `CANCELLED`), and restore stock on cancellation.
-* **Dashboard Analytics & Charts**: Live KPI cards, interactive `7D` / `14D` / `30D` daily revenue & order-volume bar chart, order status donut breakdown, inventory valuation, and top-selling product rankings (`GET /api/analytics/summary`, automatically scoped to `store` for `ADMIN` / `MANAGER` and `my` for `USER`).
-* **CSV & PDF Exports / Invoices**: Download filtered CSV reports (`products.csv`, `stock-movements.csv`, `orders.csv`) with RFC-4180 escaping and spreadsheet formula neutralization, or generate OpenPDF invoices (`order-{id}-invoice.pdf`) and packing slips (`order-{id}-packing-slip.pdf`) per order.
-* **Dynamic Filtering**: Filter products by name, SKU, price range, category, and stock range using JPA Specifications.
-* **Pagination & Sorting**: Paginated responses via `Pageable`, integrated with Swagger through `@ParameterObject`.
-* **N+1 Prevention**: `@EntityGraph` on product queries.
-* **Optimistic Locking**: `@Version` field on `Product` prevents concurrent stock overwrites.
-* **Transactional Correctness**: Mutating service methods are `@Transactional`; reads use `@Transactional(readOnly = true)`.
-* **Database Versioning**: Schema is managed by Flyway migrations instead of Hibernate auto-DDL.
-* **Config & Secrets Hygiene**: All secrets come from environment variables with no secret defaults; separate `dev` / `prod` / `test` profiles; `.env` is gitignored.
-* **Global Exception Handling**: Unified `ErrorResponseDto` covering validation errors, missing resources, duplicates, access denied, bad credentials, disabled accounts, optimistic locking conflicts, data integrity violations, and generic errors.
-* **Data Seeding**: An admin and a manager account are created on startup from environment variables.
+![Orders & PDF Invoices](docs/orders.png)
 
----
+### User Administration & Immutable Audit Trail (`/admin/users`)
+Role management, instant account disablement (revoking active refresh tokens), self-modification guards, and an auditable history of `ROLE_CHANGED` and `STATUS_CHANGED` events with actor IDs and timestamps.
 
-## 🏗️ Project Structure
+![User Management & Admin Audit Log](docs/admin-audit-log.png)
 
-Layered architecture under `com.inventory.manager`:
-
-| Package | Contents |
-| --- | --- |
-| `entity` | `User`, `Product`, `Category`, `Role`, `StockMovement`, `StockMovementType`, `Order`, `OrderItem`, `OrderStatus`, `RefreshToken`, `AdminAuditLog`, `AdminActionType` |
-| `repository` | `UserRepository`, `ProductRepository`, `CategoryRepository`, `StockMovementRepository`, `OrderRepository`, `OrderItemRepository`, `RefreshTokenRepository`, `AdminAuditLogRepository` |
-| `dto` | Request/response DTOs for all resources |
-| `service` | `AuthService`, `RefreshTokenService`, `UserService`, `AdminService`, `AnalyticsService`, `ProductService`, `CategoryService`, `StockMovementService`, `OrderService`, `OrderPdfService` |
-| `controller` | `AuthController`, `UserController`, `AdminController`, `AdminAuditLogController`, `AnalyticsController`, `ProductController`, `CategoryController`, `StockMovementController`, `OrderController`, `HealthController` |
-| `security` | `SecurityConfig`, `JwtTokenProvider`, `JwtAuthenticationFilter`, `AuthRateLimitFilter`, `CustomUserDetails`, entry point & access denied handlers |
-| `specification` | `ProductSpecification`, `StockMovementSpecification`, `AdminAuditLogSpecification` (dynamic filtering) |
-| `util` | `CsvExportUtil`, `ExportResponseUtil` (CSV formatting & attachment response helpers) |
-| `exception` | `GlobalExceptionHandler`, custom exceptions, `ErrorResponseDto` |
-| `config` | `DataSeeder`, `OpenApiConfig`, `CorsConfig`, `NeonDatasourceEnvironmentPostProcessor` |
-
-Database migrations live in `src/main/resources/db/migration`.
-
----
-
-## 🚀 Getting Started
-
-### Prerequisites
-
-* **JDK 25**
-* **Maven 3.8+** (or use the included `./mvnw` / `mvnw.cmd` wrapper)
-* **Docker & Docker Compose** (for PostgreSQL and Testcontainers tests)
-
-### Environment Variables
-
-The application reads its secrets and database settings from environment variables (locally you can copy `.env.example` to `.env`, which is gitignored). Required variables have no defaults so the app fails fast if any are missing:
-
-| Variable | Description | Example / Default |
-| --- | --- | --- |
-| `DB_URL` | PostgreSQL JDBC connection URL | `jdbc:postgresql://localhost:5432/inventory_db` |
-| `DB_USERNAME` | PostgreSQL username | `inventory_user` |
-| `DB_PASSWORD` | PostgreSQL password | `change-me` |
-| `JWT_SECRET` | Base64-encoded secret key (>= 32 bytes) used to sign JWTs | *(required, no default)* |
-| `ADMIN_USERNAME` | Seeded admin username | `admin` |
-| `ADMIN_EMAIL` | Seeded admin email | `admin@example.com` |
-| `ADMIN_PASSWORD` | Seeded admin password | `change-me` |
-| `MANAGER_USERNAME` | Seeded manager username | `manager` |
-| `MANAGER_EMAIL` | Seeded manager email | `manager@example.com` |
-| `MANAGER_PASSWORD` | Seeded manager password | `change-me` |
-| `CORS_ALLOWED_ORIGINS` | Comma-separated allowed CORS origins | `http://localhost:3000` |
-| `JWT_EXPIRATION_MS` | *(Optional)* Access token lifetime in milliseconds | `900000` (15 minutes) |
-| `JWT_REFRESH_EXPIRATION_MS` | *(Optional)* Refresh token lifetime in milliseconds | `604800000` (7 days) |
-| `SPRING_PROFILES_ACTIVE` | *(Optional)* Active Spring profile (`dev`, `prod`, `test`) | `dev` |
-
-### Installation & Execution
-
-1. **Clone the repository:**
-   ```bash
-   git clone https://github.com/RazvanAndrei2005/inventory-manager.git
-   cd inventory-manager
-   ```
-
-2. **Create your `.env` file from the template and fill in your secrets:**
-   ```bash
-   cp .env.example .env
-   ```
-
-3. **Start PostgreSQL:**
-   ```bash
-   docker compose up -d
-   ```
-
-4. **Run the backend test suite & build the application** (uses Testcontainers Postgres, no `.env` required):
-   ```bash
-   ./mvnw verify
-   ```
-
-5. **Run the frontend Playwright E2E tests** (covers login, product creation, order placement, and order cancellation):
-   ```bash
-   cd frontend
-   npm run test:e2e
-   ```
-   *(Uses the stateful in-memory API mock in `frontend/e2e/support/mockApi.ts` by default; set `E2E_LIVE_BACKEND=true` and `E2E_API_URL` to target a running Spring Boot server.)*
-
-5. **Run the application** (Flyway applies migrations automatically on startup):
-   ```bash
-   ./mvnw spring-boot:run
-   ```
-
-The API runs on port **8081**.
-
-6. **Useful URLs:**
-
-| Tool | URL |
-| --- | --- |
-| Swagger UI | `http://localhost:8081/swagger-ui.html` |
-| OpenAPI JSON | `http://localhost:8081/v3/api-docs` |
-
----
-
-## 🖥️ Frontend Dashboard
-
-![Frontend Dashboard](docs/dashboard.png)
-
----
-
-## 📖 Swagger UI
+### OpenAPI 3 / Swagger UI (`/swagger-ui.html`)
 
 ![Swagger UI](docs/swagger-ui.png)
 
 ---
 
-## 🔐 Authentication
+## 🛠️ Tech Stack
 
-All routes require a valid JWT except `/api/auth/**` and Swagger UI (`/v3/api-docs/**`, `/swagger-ui/**`, `/swagger-ui.html`).
-
-1. Register via `POST /api/auth/register` (new users receive `ROLE_USER`), or log in with a seeded account.
-2. Call `POST /api/auth/login` to receive `accessToken`, `refreshToken`, `tokenType` (`Bearer`), `expiresIn` (`900000` ms = 15 min), `username`, and `role`.
-3. Send the access token with each request:
-   ```
-   Authorization: Bearer <accessToken>
-   ```
-4. When the access token expires, call `POST /api/auth/refresh` with `{"refreshToken": "<refreshToken>"}` to rotate and receive a new `accessToken` + `refreshToken`.
-5. Call `POST /api/auth/logout` with `{"refreshToken": "<refreshToken>"}` to revoke the refresh token (`204 No Content`).
-
-> Access tokens are valid for **15 minutes** (`JWT_EXPIRATION_MS=900000`) and refresh tokens for **7 days** (`JWT_REFRESH_EXPIRATION_MS=604800000`). Reusing an already-rotated refresh token revokes all active refresh tokens for that user.
+| Layer | Technologies |
+| --- | --- |
+| **Backend** | Java 25, Spring Boot 4.1.1, Spring Security, Spring Data JPA / Hibernate, Bean Validation, Spring Boot Actuator, OpenPDF 2.0.3, JJWT 0.12.6, SpringDoc OpenAPI 3 |
+| **Database** | PostgreSQL 16 (Neon in production, Docker Compose locally), Flyway (`V1`–`V5`), `ddl-auto=validate` |
+| **Frontend** | Next.js 16.4 (App Router, Turbopack), React 19, TypeScript 5, Tailwind CSS 4, Lucide Icons |
+| **Testing** | JUnit 5, Mockito, AssertJ, MockMvc, Testcontainers (PostgreSQL 16), Playwright (Chromium E2E), ESLint |
+| **DevOps & CI** | Multi-stage Alpine JRE 25 `Dockerfile` (non-root user, `MaxRAMPercentage=75%`), GitHub Actions CI (Backend + Frontend/E2E) |
 
 ---
 
-## 📑 API Endpoints Reference
+## ✨ Key Engineering Highlights
 
-### Auth (`/api/auth`)
-
-| Method | Endpoint | Description |
-| --- | --- | --- |
-| `POST` | `/api/auth/register` | Register a new user (unique username/email required) |
-| `POST` | `/api/auth/login` | Log in and receive `accessToken`, `refreshToken`, `tokenType`, `expiresIn`, `username`, and `role` |
-| `POST` | `/api/auth/refresh` | Rotate a valid refresh token and receive a new `accessToken` + `refreshToken` |
-| `POST` | `/api/auth/logout` | Revoke a refresh token (`204 No Content`) |
-
-### Users (`/api/users`) — Authenticated
-
-| Method | Endpoint | Description |
-| --- | --- | --- |
-| `GET` | `/api/users/me` | Get the currently authenticated user's profile |
-
-### Admin (`/api/admin`) — ADMIN only
-
-| Method | Endpoint | Description |
-| --- | --- | --- |
-| `GET` | `/api/admin/users` | List all users (paginated) |
-| `GET` | `/api/admin/users/{id}` | Get user by ID |
-| `PATCH` | `/api/admin/users/{id}/role` | Update a user's role (`409` if targeting self; records `ROLE_CHANGED` audit entry) |
-| `PATCH` | `/api/admin/users/{id}/status` | Enable or disable a user account (`409` if targeting self; records `STATUS_CHANGED` audit entry) |
-| `GET` | `/api/admin/audit-logs` | List admin audit log entries (paginated, filterable by `action`, `actorId`, `targetUserId`, `from`, `to`) |
-
-### Categories (`/api/categories`)
-
-| Method | Endpoint | Description |
-| --- | --- | --- |
-| `POST` | `/api/categories` | Create a category (`ADMIN` / `MANAGER`) |
-| `GET` | `/api/categories` | Retrieve all categories (paginated) |
-| `GET` | `/api/categories/{id}` | Get category by ID |
-| `PUT` | `/api/categories/{id}` | Update a category (`ADMIN` / `MANAGER`) |
-| `DELETE` | `/api/categories/{id}` | Delete a category (`ADMIN` only; `409` if products are still assigned) |
-
-### Products (`/api/products`)
-
-| Method | Endpoint | Description |
-| --- | --- | --- |
-| `POST` | `/api/products` | Create a product with an associated category (`ADMIN` / `MANAGER`) |
-| `GET` | `/api/products` | Get all products (paginated, sorted, and filterable) |
-| `GET` | `/api/products/export` | Export filtered products as `products.csv` |
-| `GET` | `/api/products/{id}` | Get product by ID |
-| `GET` | `/api/products/category/{categoryId}` | Get products by category (paginated) |
-| `GET` | `/api/products/low-stock` | Retrieve products at or below a stock threshold (`threshold`, default `5`) |
-| `PUT` | `/api/products/{id}` | Full update of a product (`ADMIN` / `MANAGER`) |
-| `PATCH` | `/api/products/{id}/restock` | Add stock quantity (`quantity` request param, must be `> 0`; `ADMIN` / `MANAGER`) |
-| `DELETE` | `/api/products/{id}` | Delete a product (`ADMIN` only) |
-
-**Query parameters for `GET /api/products`:** `name`, `sku`, `minPrice`, `maxPrice`, `categoryId`, `minStock`, `maxStock`, plus standard `page`, `size`, and `sort`.
-
-### Stock Movements (`/api/stock-movements`) — ADMIN / MANAGER
-
-| Method | Endpoint | Description |
-| --- | --- | --- |
-| `GET` | `/api/stock-movements` | List stock movements (paginated, sorted by `createdAt` DESC, filterable) |
-| `GET` | `/api/stock-movements/export` | Export filtered stock movements as `stock-movements.csv` |
-| `POST` | `/api/stock-movements/adjustments` | Record a manual stock adjustment (`productId`, `quantityChange`, `reason`) |
-
-**Query parameters for `GET /api/stock-movements`:** `productId`, `type` (`INITIAL_STOCK`, `RESTOCK`, `ADJUSTMENT`, `SALE`), `createdById`, `from` (ISO-8601 instant), `to` (ISO-8601 instant), plus standard `page`, `size`, and `sort`.
-
-### Orders (`/api/orders`)
-
-| Method | Endpoint | Description |
-| --- | --- | --- |
-| `POST` | `/api/orders` | Create an order (deducts stock, captures unit prices, records `SALE` movements) |
-| `GET` | `/api/orders/my` | List the authenticated user's orders (paginated, optional `status` filter) |
-| `GET` | `/api/orders` | List all orders (`ADMIN` / `MANAGER`, paginated, optional `status` filter) |
-| `GET` | `/api/orders/export` | Export orders as `orders.csv` (`scope=my\|all`, optional `status`) |
-| `GET` | `/api/orders/{id}` | Get order by ID (owner or `ADMIN` / `MANAGER`) |
-| `GET` | `/api/orders/{id}/invoice` | Download PDF invoice (`order-{id}-invoice.pdf`; owner or `ADMIN` / `MANAGER`) |
-| `GET` | `/api/orders/{id}/packing-slip` | Download PDF packing slip (`order-{id}-packing-slip.pdf`; owner or `ADMIN` / `MANAGER`) |
-| `PATCH` | `/api/orders/{id}/status` | Advance order status (`ADMIN` / `MANAGER`; rejects invalid transitions) |
-| `POST` | `/api/orders/{id}/cancel` | Cancel a `PENDING` or `CONFIRMED` order (owner or `ADMIN` / `MANAGER`; restores stock) |
-
-### Analytics (`/api/analytics`)
-
-| Method | Endpoint | Description |
-| --- | --- | --- |
-| `GET` | `/api/analytics/summary` | Dashboard summary (`days` = `1..90`, default `14`; `scope` = `store` for `ADMIN` / `MANAGER` or `my` for personal analytics) |
+* **Hardened JWT & Refresh Rotation**:
+  * **15-minute** stateless access tokens (`jti` UUID claims) kept strictly **in JavaScript memory** on the frontend (never written to `localStorage`) with `BroadcastChannel` tab synchronization and automatic `/login` redirect on session expiry.
+  * **7-day** single-use refresh tokens stored as **SHA-256 hashes** in PostgreSQL, rotated under **`PESSIMISTIC_WRITE` (`SELECT ... FOR UPDATE`)** locks with automatic token-family revocation on reuse detection.
+  * **Immediate Logout Revocation**: `POST /api/auth/logout` revokes both the refresh token in PostgreSQL and the active bearer access token via `RevokedAccessTokenService`.
+* **Concurrency & Data Integrity**:
+  * `@Version` optimistic locking on `Product` prevents lost stock updates under concurrent orders (`409 Conflict`).
+  * Orders sort line items deterministically by `productId` to prevent deadlocks, lock `unitPrice` at purchase time, record `SALE` movements, and restore stock (`ADJUSTMENT`) upon cancellation.
+* **Security & Abuse Resistance**:
+  * Bounded, atomic per-IP sliding window rate limiter (`AuthRateLimitFilter`) with scheduled expiry eviction on `/api/auth/*`.
+  * Escaped SQL `LIKE` wildcards (`%`, `_`, `\`) in dynamic JPA Specifications, BCrypt 72-char password bounds, and OWASP spreadsheet formula-injection neutralization (`=`, `+`, `-`, `@`, `\t`, `\r`) in CSV exports.
+* **Reports, Documents & Analytics**:
+  * Bounded paginated batch CSV exports (`products.csv`, `stock-movements.csv`, `orders.csv`) and locale-safe OpenPDF documents (`order-{id}-invoice.pdf`, `order-{id}-packing-slip.pdf`).
+  * Pure SQL aggregate analytics (`GET /api/analytics/summary`) with role-isolated scopes (`store` for `ADMIN` / `MANAGER`, `my` for `USER`).
+* **Observability & Traceability**:
+  * `RequestIdFilter` assigns or validates `X-Request-Id`, binds it to SLF4J `MDC` (`[%X{requestId:-}]` in logs), and exposes it over CORS.
+  * Spring Boot Actuator exposes `/actuator/health` publicly for container probes while restricting `/actuator/metrics` and `/actuator/info` to `ROLE_ADMIN`.
 
 ---
 
-## ⚠️ Error Format
+## 🏗️ Project Structure
 
-All errors return a consistent `ErrorResponseDto` structure:
+```text
+inventory-manager/
+├── src/main/java/com/inventory/manager/
+│   ├── config/          # CorsConfig, DataSeeder, OpenApiConfig, RequestIdFilter, Neon processor
+│   ├── controller/      # Auth, User, Admin, AdminAuditLog, Analytics, Category, Product, Order, StockMovement, Health
+│   ├── dto/             # Validated request & response DTOs
+│   ├── entity/          # JPA entities & enums (User, Product, Category, Order, StockMovement, RefreshToken, AdminAuditLog)
+│   ├── exception/       # GlobalExceptionHandler & unified ErrorResponseDto
+│   ├── repository/      # Spring Data JPA repositories (@EntityGraph, @Lock, aggregate JPQL)
+│   ├── security/        # SecurityConfig, JwtTokenProvider, JwtAuthenticationFilter, AuthRateLimitFilter, RevokedAccessTokenService
+│   ├── service/         # Transactional business logic & OrderPdfService
+│   ├── specification/   # Dynamic JPA Specifications (Product, StockMovement, AdminAuditLog)
+│   └── util/            # CsvExportUtil (batched & formula-safe), ExportResponseUtil
+├── src/main/resources/db/migration/
+│   └── V1..V5__*.sql    # Flyway schema migrations (users, products, stock_movements, orders, refresh_tokens, admin_audit_logs)
+├── src/test/java/       # 80 unit tests + Testcontainers PostgreSQL integration suites
+└── frontend/
+    ├── src/app/         # Next.js 16 routes (/, /login, /register, /products, /categories, /orders, /stock-movements, /admin/users)
+    ├── src/components/  # AppShell role-aware navigation layout
+    ├── src/context/     # AuthContext session & cross-tab management
+    ├── src/lib/         # Fetch client with memory JWT, auto-refresh, and Blob file downloader
+    └── e2e/             # Playwright Chromium E2E test suite & stateful API fixture
+```
+
+---
+
+## 🚀 Getting Started Locally
+
+### Prerequisites
+
+* **JDK 25** & **Maven 3.9+** (or `./mvnw` wrapper)
+* **Node.js 22+** & **npm**
+* **Docker & Docker Compose** (for local PostgreSQL 16 and Testcontainers)
+
+### 1. Environment Variables
+
+Copy `.env.example` to `.env` (gitignored). Required secrets intentionally have no defaults so startup fails fast if misconfigured:
+
+| Variable | Description | Example / Default |
+| --- | --- | --- |
+| `DB_URL` | PostgreSQL JDBC URL | `jdbc:postgresql://localhost:5432/inventory_db` |
+| `DB_USERNAME` | PostgreSQL user | `inventory_user` |
+| `DB_PASSWORD` | PostgreSQL password | `change-me` |
+| `JWT_SECRET` | Base64 secret key (≥ 32 bytes) | `openssl rand -base64 32` |
+| `ADMIN_USERNAME` / `ADMIN_EMAIL` / `ADMIN_PASSWORD` | Seeded `ROLE_ADMIN` account | `admin` / `admin@example.com` / `change-me` |
+| `MANAGER_USERNAME` / `MANAGER_EMAIL` / `MANAGER_PASSWORD` | Seeded `ROLE_MANAGER` account | `manager` / `manager@example.com` / `change-me` |
+| `CORS_ALLOWED_ORIGINS` | Allowed frontend origins | `http://localhost:3000` |
+| `JWT_EXPIRATION_MS` | *(Optional)* Access token TTL | `900000` (15m) |
+| `JWT_REFRESH_EXPIRATION_MS` | *(Optional)* Refresh token TTL | `604800000` (7d) |
+
+### 2. Run Backend & Database
+
+```bash
+# Start PostgreSQL 16 container
+docker compose up -d
+
+# Start Spring Boot API on http://localhost:8081 (Flyway runs V1-V5 automatically)
+./mvnw spring-boot:run
+```
+
+* **Swagger UI (dev profile):** `http://localhost:8081/swagger-ui.html`
+* **Health Check:** `http://localhost:8081/actuator/health`
+
+### 3. Run Frontend
+
+```bash
+cd frontend
+npm install
+NEXT_PUBLIC_API_URL=http://localhost:8081 npm run dev
+```
+
+Open `http://localhost:3000`.
+
+### 4. Run Automated Tests
+
+```bash
+# Full backend unit + Testcontainers PostgreSQL integration suite
+./mvnw -B verify
+
+# Frontend ESLint, production build, and Playwright Chromium E2E suite
+cd frontend
+npm run lint
+npm run build
+npm run test:e2e
+```
+
+---
+
+## 📑 API Endpoints Overview
+
+### Auth (`/api/auth`) — Public (Rate-Limited)
+
+| Method | Endpoint | Description |
+| --- | --- | --- |
+| `POST` | `/api/auth/register` | Register a new `ROLE_USER` account (password 6–72 chars) |
+| `POST` | `/api/auth/login` | Authenticate and receive `accessToken` + `refreshToken` |
+| `POST` | `/api/auth/refresh` | Rotate refresh token (revokes all user tokens on reuse) |
+| `POST` | `/api/auth/logout` | Revoke refresh token and active `Bearer` access token (`204`) |
+
+### Users & Admin (`/api/users`, `/api/admin`)
+
+| Method | Endpoint | Access | Description |
+| --- | --- | --- | --- |
+| `GET` | `/api/users/me` | Authenticated | Current user profile |
+| `GET` | `/api/admin/users` | `ADMIN` | Paginated user list |
+| `GET` | `/api/admin/users/{id}` | `ADMIN` | User details by ID |
+| `PATCH` | `/api/admin/users/{id}/role` | `ADMIN` | Change role (`409` on self; logs `ROLE_CHANGED`) |
+| `PATCH` | `/api/admin/users/{id}/status` | `ADMIN` | Enable/disable user (`409` on self; revokes tokens & logs `STATUS_CHANGED`) |
+| `GET` | `/api/admin/audit-logs` | `ADMIN` | Filterable admin audit trail (`action`, `actorId`, `targetUserId`, `from`, `to`) |
+
+### Categories & Products (`/api/categories`, `/api/products`)
+
+| Method | Endpoint | Access | Description |
+| --- | --- | --- | --- |
+| `GET` | `/api/categories` | Authenticated | Paginated categories |
+| `POST` / `PUT` | `/api/categories`, `/api/categories/{id}` | `ADMIN`, `MANAGER` | Create or update category |
+| `DELETE` | `/api/categories/{id}` | `ADMIN` | Delete category (`409` if products assigned) |
+| `GET` | `/api/products` | Authenticated | Filterable, sortable, paginated product catalog |
+| `GET` | `/api/products/low-stock` | Authenticated | Products at or below `threshold` (default `5`) |
+| `GET` | `/api/products/export` | Authenticated | Download filtered `products.csv` |
+| `POST` / `PUT` | `/api/products`, `/api/products/{id}` | `ADMIN`, `MANAGER` | Create or update product (records stock movement) |
+| `PATCH` | `/api/products/{id}/restock` | `ADMIN`, `MANAGER` | Increment stock (`quantity > 0`; records `RESTOCK`) |
+| `DELETE` | `/api/products/{id}` | `ADMIN` | Delete product (`409` if referenced by orders) |
+
+### Stock Movements, Orders & Analytics
+
+| Method | Endpoint | Access | Description |
+| --- | --- | --- | --- |
+| `GET` | `/api/stock-movements` | `ADMIN`, `MANAGER` | Filterable stock audit history |
+| `GET` | `/api/stock-movements/export` | `ADMIN`, `MANAGER` | Download filtered `stock-movements.csv` |
+| `POST` | `/api/stock-movements/adjustments` | `ADMIN`, `MANAGER` | Record manual positive/negative stock adjustment |
+| `POST` | `/api/orders` | Authenticated | Place order (deducts stock, locks unit prices, logs `SALE`) |
+| `GET` | `/api/orders/my` | Authenticated | Authenticated user's orders |
+| `GET` | `/api/orders` | `ADMIN`, `MANAGER` | All customer orders |
+| `GET` | `/api/orders/export` | Authenticated | Download `orders.csv` (`scope=my\|all`, optional `status`) |
+| `GET` | `/api/orders/{id}/invoice` | Owner / Privileged | Download `order-{id}-invoice.pdf` |
+| `GET` | `/api/orders/{id}/packing-slip` | Owner / Privileged | Download `order-{id}-packing-slip.pdf` |
+| `PATCH` | `/api/orders/{id}/status` | `ADMIN`, `MANAGER` | Advance order workflow status |
+| `POST` | `/api/orders/{id}/cancel` | Owner / Privileged | Cancel `PENDING`/`CONFIRMED` order and restore stock |
+| `GET` | `/api/analytics/summary` | Authenticated | KPIs, daily revenue series (`days=1..90`), status breakdown & top products |
+
+### Observability (`/api/health`, `/actuator`)
+
+| Method | Endpoint | Access | Description |
+| --- | --- | --- | --- |
+| `GET` | `/api/health`, `/actuator/health` | Public | Liveness & readiness status |
+| `GET` | `/actuator/metrics`, `/actuator/info` | `ADMIN` | JVM, HTTP, HikariCP, and application metrics |
+
+Every response includes an `X-Request-Id` header matching the `[requestId]` correlation field in server logs, and errors return a consistent `ErrorResponseDto`:
 
 ```json
 {
-  "timestamp": "2026-11-21T12:00:00",
+  "timestamp": "2026-12-06T19:00:00",
   "status": 404,
   "error": "Not Found",
   "message": "Product not found with id: 42",
   "path": "/api/products/42"
 }
 ```
-
----
-
-## 📊 Current Status
-
-| Area | State |
-| --- | --- |
-| Core CRUD (products, categories, users) | ✅ Done |
-| JWT auth & role-based access | ✅ Done |
-| PostgreSQL + Flyway migration | ✅ Done |
-| Config & secrets hardening, dev/prod/test profiles | ✅ Done |
-| Unit & integration tests (JUnit 5, Mockito, MockMvc, Testcontainers) | ✅ Done |
-| GitHub Actions CI (Java 25 backend + Next.js lint/build/Playwright E2E) | ✅ Done |
-| Stock movements | ✅ Done |
-| Orders | ✅ Done |
-| Refresh tokens | ✅ Done |
-| CSV & PDF export (reports, invoices, packing slips) | ✅ Done |
-| Admin audit log (role & status changes) | ✅ Done |
-| Frontend Playwright E2E tests (login, product, order, cancel, analytics) | ✅ Done |
-| Dashboard analytics & interactive charts | ✅ Done |
-
----
-
-## 🗺️ Roadmap
-
-In order of priority:
-
-1. **Frontend** – Next.js client
-2. **Extras** – Redis caching, mail alerts, image upload
-3. **Deployment** – containerized app and cloud deployment
 
 ---
 
