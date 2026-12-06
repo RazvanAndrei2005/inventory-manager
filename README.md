@@ -24,7 +24,7 @@ Designed with production-grade security and data integrity: **rotating SHA-256 r
 | **Liveness Probe** | Spring Boot / Actuator | [`GET /api/health`](https://inventory-manager-cyfw.onrender.com/api/health) · [`GET /actuator/health`](https://inventory-manager-cyfw.onrender.com/actuator/health) |
 | **Database** | Neon Serverless PostgreSQL 16 | Pooled JDBC runtime + Unpooled Flyway (`V1`–`V5`) |
 
-> **Cold Start Note:** Render's free container spins down after 15 minutes of inactivity. The first request after idle time may take **30–60 seconds** while the JVM container boots; subsequent requests respond in milliseconds.
+> **Uptime Note:** A scheduled keep-alive check pings `/api/health` every 10 minutes to keep the Render container warm. After a fresh deployment or container restart, startup may still take **30–60 seconds** while the JVM and Flyway initialize.
 
 ---
 
