@@ -26,9 +26,10 @@ public class AnalyticsController {
     public ResponseEntity<AnalyticsSummaryDto> getSummary(
             @AuthenticationPrincipal CustomUserDetails currentUser,
             @RequestParam(defaultValue = "14") int days,
-            @RequestParam(required = false) String scope) {
+            @RequestParam(required = false) String scope,
+            @RequestParam(defaultValue = "UTC") String tz) {
         boolean isPrivileged = currentUser.getAuthorities().stream()
                 .anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN") || a.getAuthority().equals("ROLE_MANAGER"));
-        return ResponseEntity.ok(analyticsService.getSummary(currentUser.getId(), isPrivileged, days, scope));
+        return ResponseEntity.ok(analyticsService.getSummary(currentUser.getId(), isPrivileged, days, scope, tz));
     }
 }

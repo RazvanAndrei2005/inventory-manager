@@ -19,8 +19,10 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Clock;
+import java.time.DateTimeException;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.EnumMap;
@@ -65,9 +67,20 @@ public class AnalyticsService {
 
     @Transactional(readOnly = true)
     public AnalyticsSummaryDto getSummary(Long currentUserId, boolean isPrivileged, int days, String requestedScope) {
+        return getSummary(currentUserId, isPrivileged, days, requestedScope, "UTC");
+    }
+
+    @Transactional(readOnly = true)
+    public AnalyticsSummaryDto getSummary(
+            Long currentUserId,
+            boolean isPrivileged,
+            int days,
+            String requestedScope,
+            String tz) {
         if (days < 1 || days > 90) {
             throw new BadRequestException("Days must be between 1 and 90");
         }
+        ZoneId zone = parseZoneId(tz);
 
         String scope = resolveScope(requestedScope, isPrivileged);
         boolean storeScope = "store".equals(scope);
@@ -102,9 +115,9 @@ public class AnalyticsService {
                 ? orderRepository.sumTotalRevenueExcludingStatus(OrderStatus.CANCELLED)
                 : orderRepository.sumUserRevenueExcludingStatus(currentUserId, OrderStatus.CANCELLED));
 
-        LocalDate today = LocalDate.now(clock);
+        LocalDate today = LocalDate.now(clock.withZone(zone));
         LocalDate startDate = today.minusDays(days - 1L);
-        Instant since = startDate.atStartOfDay(ZoneOffset.UTC).toInstant();
+        Instant since = startDate.atStartOfDay(zone).toInstant();
 
         Map<LocalDate, DailyBucket> buckets = new LinkedHashMap<>();
         for (int i = 0; i < days; i++) {
@@ -117,7 +130,7 @@ public class AnalyticsService {
         for (Object[] row : recentOrders) {
             Instant createdAt = (Instant) row[0];
             BigDecimal amount = (BigDecimal) row[1];
-            LocalDate date = createdAt.atZone(ZoneOffset.UTC).toLocalDate();
+            LocalDate date = createdAt.atZone(zone).toLocalDate();
             DailyBucket bucket = buckets.get(date);
             if (bucket != null && amount != null) {
                 bucket.revenue = bucket.revenue.add(amount);
@@ -165,6 +178,17 @@ public class AnalyticsService {
                 ordersByStatus,
                 topProducts
         );
+    }
+
+    private static ZoneId parseZoneId(String tz) {
+        if (tz == null || tz.isBlank()) {
+            return ZoneOffset.UTC;
+        }
+        try {
+            return ZoneId.of(tz.trim());
+        } catch (DateTimeException ex) {
+            throw new BadRequestException("Invalid timezone: " + tz);
+        }
     }
 
     private static String resolveScope(String requestedScope, boolean isPrivileged) {

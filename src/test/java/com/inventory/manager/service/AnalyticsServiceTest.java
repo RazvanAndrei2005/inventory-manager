@@ -146,5 +146,36 @@ class AnalyticsServiceTest {
                 .isInstanceOf(BadRequestException.class);
         assertThatThrownBy(() -> analyticsService.getSummary(9L, false, 14, "store"))
                 .isInstanceOf(AccessDeniedException.class);
+        assertThatThrownBy(() -> analyticsService.getSummary(1L, true, 7, "store", "Mars/Olympus"))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("Invalid timezone");
+    }
+
+    @Test
+    void getSummary_bucketsDailyRevenueAccordingToClientTimezone() {
+        when(productRepository.count()).thenReturn(1L);
+        when(categoryRepository.count()).thenReturn(1L);
+        when(productRepository.sumTotalStockUnits()).thenReturn(10L);
+        when(productRepository.sumInventoryValue()).thenReturn(new BigDecimal("100.00"));
+        when(productRepository.countByStockQuantityLessThanEqual(5)).thenReturn(0L);
+        when(orderRepository.countAllOrdersByStatus()).thenReturn(List.of());
+        when(orderRepository.sumTotalRevenueExcludingStatus(OrderStatus.CANCELLED))
+                .thenReturn(new BigDecimal("99.00"));
+        // 2026-12-04T23:30:00Z is 2026-12-05T01:30:00+02:00 in Europe/Bucharest
+        when(orderRepository.findOrderTimestampsAndTotalsSince(eq(OrderStatus.CANCELLED), any(Instant.class)))
+                .thenReturn(List.<Object[]>of(
+                        new Object[]{Instant.parse("2026-12-04T23:30:00Z"), new BigDecimal("99.00")}
+                ));
+        when(orderItemRepository.findTopProductsExcludingStatus(OrderStatus.CANCELLED, PageRequest.of(0, 5)))
+                .thenReturn(List.of());
+
+        AnalyticsSummaryDto summary = analyticsService.getSummary(1L, true, 3, "store", "Europe/Bucharest");
+
+        assertThat(summary.getDailyRevenue()).hasSize(3);
+        assertThat(summary.getDailyRevenue().get(1).getDate()).isEqualTo("2026-12-04");
+        assertThat(summary.getDailyRevenue().get(1).getRevenue()).isEqualByComparingTo("0.00");
+        assertThat(summary.getDailyRevenue().getLast().getDate()).isEqualTo("2026-12-05");
+        assertThat(summary.getDailyRevenue().getLast().getRevenue()).isEqualByComparingTo("99.00");
+        assertThat(summary.getDailyRevenue().getLast().getOrderCount()).isEqualTo(1L);
     }
 }
