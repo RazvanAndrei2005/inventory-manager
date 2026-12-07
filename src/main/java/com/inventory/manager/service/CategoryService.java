@@ -26,12 +26,16 @@ public class CategoryService {
 
     @Transactional
     public CategoryResponseDto createCategory(CategoryRequestDto categoryRequestDto) {
-        if (categoryRepository.existsByName(categoryRequestDto.getName())) {
-            throw new DuplicateResourceException("Category with name " + categoryRequestDto.getName() + " already exists");
+        String trimmedName = categoryRequestDto.getName().trim();
+        String trimmedDesc = categoryRequestDto.getDescription() != null
+                ? categoryRequestDto.getDescription().trim()
+                : null;
+        if (categoryRepository.existsByName(trimmedName)) {
+            throw new DuplicateResourceException("Category with name " + trimmedName + " already exists");
         }
         Category category = new Category();
-        category.setName(categoryRequestDto.getName());
-        category.setDescription(categoryRequestDto.getDescription());
+        category.setName(trimmedName);
+        category.setDescription(trimmedDesc);
         Category savedCategory = categoryRepository.save(category);
         return mapToCategoryDto(savedCategory);
     }
@@ -53,11 +57,15 @@ public class CategoryService {
     public CategoryResponseDto updateCategory(Long id, CategoryRequestDto categoryRequestDto) {
         Category category = categoryRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Category not found with id: " + id));
-        if (!category.getName().equals(categoryRequestDto.getName()) && categoryRepository.existsByName(categoryRequestDto.getName())) {
-            throw new DuplicateResourceException("Category with name " + categoryRequestDto.getName() + " already exists");
+        String trimmedName = categoryRequestDto.getName().trim();
+        String trimmedDesc = categoryRequestDto.getDescription() != null
+                ? categoryRequestDto.getDescription().trim()
+                : null;
+        if (!category.getName().equals(trimmedName) && categoryRepository.existsByName(trimmedName)) {
+            throw new DuplicateResourceException("Category with name " + trimmedName + " already exists");
         }
-        category.setName(categoryRequestDto.getName());
-        category.setDescription(categoryRequestDto.getDescription());
+        category.setName(trimmedName);
+        category.setDescription(trimmedDesc);
         Category updatedCategory = categoryRepository.save(category);
         return mapToCategoryDto(updatedCategory);
     }

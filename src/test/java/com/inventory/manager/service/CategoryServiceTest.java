@@ -56,6 +56,29 @@ class CategoryServiceTest {
     }
 
     @Test
+    void createAndUpdateCategory_trimsWhitespaceAroundNameAndDescription() {
+        CategoryRequestDto createReq = new CategoryRequestDto("  Electronics  ", "  Devices and gadgets  ");
+        when(categoryRepository.existsByName("Electronics")).thenReturn(false);
+        when(categoryRepository.save(any(Category.class))).thenAnswer(inv -> {
+            Category c = inv.getArgument(0);
+            c.setId(1L);
+            return c;
+        });
+
+        CategoryResponseDto created = categoryService.createCategory(createReq);
+        assertThat(created.getName()).isEqualTo("Electronics");
+        assertThat(created.getDescription()).isEqualTo("Devices and gadgets");
+
+        Category existing = new Category(1L, "Electronics", "Old desc");
+        when(categoryRepository.findById(1L)).thenReturn(Optional.of(existing));
+
+        CategoryResponseDto updated = categoryService.updateCategory(1L, new CategoryRequestDto("  Electronics  ", "  Trimmed update  "));
+        assertThat(updated.getName()).isEqualTo("Electronics");
+        assertThat(updated.getDescription()).isEqualTo("Trimmed update");
+        verify(categoryRepository, org.mockito.Mockito.times(1)).existsByName("Electronics");
+    }
+
+    @Test
     void createCategory_throwsDuplicateResourceException_whenNameExists() {
         CategoryRequestDto request = new CategoryRequestDto("Electronics", "Devices");
         when(categoryRepository.existsByName("Electronics")).thenReturn(true);
