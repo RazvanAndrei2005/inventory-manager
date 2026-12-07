@@ -7,6 +7,7 @@ import {
   clearStoredTokens,
   getStoredTokens,
   onAuthExpired,
+  requestSessionFromTabs,
   setStoredTokens,
 } from "@/lib/api";
 import type { JwtResponse, UserResponse } from "@/types/api";
@@ -30,7 +31,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const router = useRouter();
 
   const refreshProfile = useCallback(async () => {
-    const { accessToken, refreshToken } = getStoredTokens();
+    let { accessToken, refreshToken } = getStoredTokens();
+    if (!accessToken && !refreshToken) {
+      await requestSessionFromTabs();
+      ({ accessToken, refreshToken } = getStoredTokens());
+    }
     if (!accessToken && !refreshToken) {
       setUser(null);
       setLoading(false);

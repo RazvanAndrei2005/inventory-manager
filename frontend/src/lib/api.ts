@@ -11,6 +11,7 @@ const AUTH_CHANNEL_NAME = "im_auth";
 let inMemoryAccessToken: string | null = null;
 let authChannel: BroadcastChannel | null = null;
 const authExpiredListeners = new Set<() => void>();
+const sessionReceivedListeners = new Set<() => void>();
 
 function ensureAuthChannel(): BroadcastChannel | null {
   if (typeof window === "undefined" || typeof BroadcastChannel === "undefined") {
@@ -20,9 +21,24 @@ function ensureAuthChannel(): BroadcastChannel | null {
     authChannel = new BroadcastChannel(AUTH_CHANNEL_NAME);
     authChannel.onmessage = (event: MessageEvent<{ type?: string; accessToken?: string; refreshToken?: string }>) => {
       const msg = event.data;
-      if (msg?.type === "tokens" && msg.accessToken && msg.refreshToken) {
-        inMemoryAccessToken = msg.accessToken;
+      if (msg?.type === "tokens" && msg.refreshToken) {
+        if (msg.accessToken) {
+          inMemoryAccessToken = msg.accessToken;
+        }
         sessionStorage.setItem(REFRESH_TOKEN_KEY, msg.refreshToken);
+        for (const listener of sessionReceivedListeners) {
+          listener();
+        }
+        sessionReceivedListeners.clear();
+      } else if (msg?.type === "request_session") {
+        const refreshToken = sessionStorage.getItem(REFRESH_TOKEN_KEY);
+        if (refreshToken) {
+          authChannel?.postMessage({
+            type: "tokens",
+            accessToken: inMemoryAccessToken ?? undefined,
+            refreshToken,
+          });
+        }
       } else if (msg?.type === "logout") {
         inMemoryAccessToken = null;
         sessionStorage.removeItem(REFRESH_TOKEN_KEY);
@@ -90,6 +106,32 @@ export function clearStoredTokens(broadcast = true): void {
   if (broadcast) {
     ensureAuthChannel()?.postMessage({ type: "logout" });
   }
+}
+
+export function requestSessionFromTabs(timeoutMs = 100): Promise<boolean> {
+  if (typeof window === "undefined") return Promise.resolve(false);
+  const existing = getStoredTokens();
+  if (existing.accessToken || existing.refreshToken) {
+    return Promise.resolve(true);
+  }
+  const channel = ensureAuthChannel();
+  if (!channel) {
+    return Promise.resolve(false);
+  }
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    const finish = (found: boolean) => {
+      if (settled) return;
+      settled = true;
+      sessionReceivedListeners.delete(onTokens);
+      window.clearTimeout(timer);
+      resolve(found);
+    };
+    const onTokens = () => finish(true);
+    const timer = window.setTimeout(() => finish(false), timeoutMs);
+    sessionReceivedListeners.add(onTokens);
+    channel.postMessage({ type: "request_session" });
+  });
 }
 
 let refreshPromise: Promise<JwtResponse | null> | null = null;
