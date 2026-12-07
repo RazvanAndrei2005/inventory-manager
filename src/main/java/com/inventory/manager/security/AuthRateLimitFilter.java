@@ -17,6 +17,7 @@ import tools.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.Comparator;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -68,8 +69,9 @@ public class AuthRateLimitFilter extends OncePerRequestFilter {
         if (!counters.containsKey(key) && counters.size() >= maxTrackedKeys) {
             evictExpiredEntries(now);
             if (counters.size() >= maxTrackedKeys) {
-                writeTooManyRequests(request, response);
-                return;
+                counters.entrySet().stream()
+                        .min(Comparator.comparing(e -> e.getValue().windowStart()))
+                        .ifPresent(oldest -> counters.remove(oldest.getKey(), oldest.getValue()));
             }
         }
 

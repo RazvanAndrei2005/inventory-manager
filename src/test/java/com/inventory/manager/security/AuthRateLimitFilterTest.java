@@ -39,10 +39,10 @@ class AuthRateLimitFilterTest {
         filter.doFilter(postLoginFrom("10.0.0.3"), new MockHttpServletResponse(), chain);
         assertThat(filter.trackedKeyCount()).isEqualTo(3);
 
-        // 4th distinct IP is rejected while map is full and entries are unexpired
+        // 4th distinct IP evicts the oldest window entry rather than locking out new legitimate clients
         MockHttpServletResponse capRes = new MockHttpServletResponse();
         filter.doFilter(postLoginFrom("10.0.0.4"), capRes, chain);
-        assertThat(capRes.getStatus()).isEqualTo(429);
+        assertThat(capRes.getStatus()).isEqualTo(200);
         assertThat(filter.trackedKeyCount()).isEqualTo(3);
 
         // Evicting expired entries frees map slots
