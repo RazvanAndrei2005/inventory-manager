@@ -178,6 +178,20 @@ class StockMovementServiceTest {
     }
 
     @Test
+    void recordAdjustment_throwsBadRequestException_whenOverflowExceedsMaxStock() {
+        Product product = sampleProduct(ProductService.MAX_STOCK_QUANTITY - 1);
+        StockAdjustmentRequestDto request = new StockAdjustmentRequestDto(10L, Integer.MAX_VALUE, "Huge adjustment");
+        when(productRepository.findById(10L)).thenReturn(Optional.of(product));
+
+        assertThatThrownBy(() -> stockMovementService.recordAdjustment(1L, request))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("cannot exceed");
+
+        verify(productRepository, never()).save(any());
+        verify(stockMovementRepository, never()).save(any());
+    }
+
+    @Test
     void recordAdjustment_throwsResourceNotFoundException_whenProductMissing() {
         StockAdjustmentRequestDto request = new StockAdjustmentRequestDto(99L, 5, "Correction");
         when(productRepository.findById(99L)).thenReturn(Optional.empty());

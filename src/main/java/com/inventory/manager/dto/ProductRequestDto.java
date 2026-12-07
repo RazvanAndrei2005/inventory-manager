@@ -26,6 +26,7 @@ public class ProductRequestDto {
     private BigDecimal price;
     @NotNull(message = "Stock quantity is required")
     @PositiveOrZero(message = "Stock quantity cannot be negative")
+    @Max(value = 1_000_000_000, message = "Stock quantity must not exceed 1,000,000,000")
     private Integer stockQuantity;
     @NotNull(message = "Category ID is required")
     private Long categoryId;

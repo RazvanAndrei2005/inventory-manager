@@ -199,6 +199,19 @@ class ProductServiceTest {
     }
 
     @Test
+    void restockProduct_throwsBadRequestException_whenOverflowExceedsMaxStock() {
+        Product product = sampleProduct(sampleCategory());
+        product.setStockQuantity(ProductService.MAX_STOCK_QUANTITY - 2);
+        when(productRepository.findById(10L)).thenReturn(Optional.of(product));
+
+        assertThatThrownBy(() -> productService.restockProduct(10L, Integer.MAX_VALUE))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("cannot exceed");
+
+        verify(productRepository, never()).save(any());
+    }
+
+    @Test
     void updateProduct_updatesFields_whenValid() {
         Category category = sampleCategory();
         Product existing = sampleProduct(category);

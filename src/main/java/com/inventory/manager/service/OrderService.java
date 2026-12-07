@@ -35,6 +35,8 @@ import java.util.stream.Collectors;
 @Service
 public class OrderService {
 
+    public static final BigDecimal MAX_ORDER_TOTAL = new BigDecimal("9999999999.99");
+
     private final OrderRepository orderRepository;
     private final ProductRepository productRepository;
     private final UserRepository userRepository;
@@ -79,12 +81,15 @@ public class OrderService {
                         + "': available=" + product.getStockQuantity() + ", requested=" + itemReq.getQuantity());
             }
 
+            BigDecimal unitPrice = product.getPrice();
+            totalAmount = totalAmount.add(unitPrice.multiply(BigDecimal.valueOf(itemReq.getQuantity())));
+            if (totalAmount.compareTo(MAX_ORDER_TOTAL) > 0) {
+                throw new BadRequestException("Order total exceeds maximum allowed amount (9,999,999,999.99)");
+            }
+
             int newStock = product.getStockQuantity() - itemReq.getQuantity();
             product.setStockQuantity(newStock);
             productRepository.save(product);
-
-            BigDecimal unitPrice = product.getPrice();
-            totalAmount = totalAmount.add(unitPrice.multiply(BigDecimal.valueOf(itemReq.getQuantity())));
 
             OrderItem orderItem = new OrderItem();
             orderItem.setProduct(product);
@@ -207,7 +212,11 @@ public class OrderService {
                 .orElseThrow(() -> new ResourceNotFoundException("User not found with id: " + actorUserId));
         for (OrderItem item : order.getItems()) {
             Product product = item.getProduct();
-            int newStock = product.getStockQuantity() + item.getQuantity();
+            long restored = (long) product.getStockQuantity() + item.getQuantity();
+            if (restored > ProductService.MAX_STOCK_QUANTITY) {
+                throw new BadRequestException("Restored stock quantity cannot exceed " + ProductService.MAX_STOCK_QUANTITY);
+            }
+            int newStock = (int) restored;
             product.setStockQuantity(newStock);
             productRepository.save(product);
             stockMovementService.recordMovement(

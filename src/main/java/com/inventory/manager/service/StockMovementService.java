@@ -83,10 +83,14 @@ public class StockMovementService {
         }
         Product product = productRepository.findById(request.getProductId())
                 .orElseThrow(() -> new ResourceNotFoundException("Product not found with id: " + request.getProductId()));
-        int newStock = product.getStockQuantity() + request.getQuantityChange();
-        if (newStock < 0) {
-            throw new BadRequestException("Insufficient stock for adjustment: resulting quantity would be " + newStock);
+        long candidate = (long) product.getStockQuantity() + request.getQuantityChange();
+        if (candidate < 0) {
+            throw new BadRequestException("Insufficient stock for adjustment: resulting quantity would be " + candidate);
         }
+        if (candidate > ProductService.MAX_STOCK_QUANTITY) {
+            throw new BadRequestException("Stock quantity cannot exceed " + ProductService.MAX_STOCK_QUANTITY);
+        }
+        int newStock = (int) candidate;
         product.setStockQuantity(newStock);
         productRepository.save(product);
 

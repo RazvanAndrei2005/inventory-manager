@@ -218,4 +218,43 @@ class OrderServiceTest {
         verify(stockMovementService).recordMovement(
                 laptop, StockMovementType.ADJUSTMENT, 2, 5, "Order #50 cancelled", owner);
     }
+
+    @Test
+    void createOrder_throwsBadRequestException_whenTotalExceedsNumericPrecisionLimit() {
+        User user = sampleUser(1L, Role.ROLE_USER);
+        Product expensive = sampleProduct(10L, "5000000000.00", 10);
+        OrderRequestDto request = new OrderRequestDto(List.of(new OrderItemRequestDto(10L, 2)));
+
+        when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+        when(productRepository.findById(10L)).thenReturn(Optional.of(expensive));
+
+        assertThatThrownBy(() -> orderService.createOrder(1L, request))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("exceeds maximum allowed amount");
+
+        verify(productRepository, never()).save(any());
+        verify(orderRepository, never()).save(any());
+    }
+
+    @Test
+    void cancelOrder_throwsBadRequestException_whenRestoredStockExceedsMaxBounds() {
+        User owner = sampleUser(1L, Role.ROLE_USER);
+        Product laptop = sampleProduct(10L, "1000.00", ProductService.MAX_STOCK_QUANTITY);
+
+        Order order = new Order();
+        order.setId(50L);
+        order.setUser(owner);
+        order.setStatus(OrderStatus.CONFIRMED);
+        order.setTotalAmount(new BigDecimal("2000.00"));
+        order.addItem(new OrderItem(1L, order, laptop, 2, new BigDecimal("1000.00")));
+
+        when(orderRepository.findById(50L)).thenReturn(Optional.of(order));
+        when(userRepository.findById(1L)).thenReturn(Optional.of(owner));
+
+        assertThatThrownBy(() -> orderService.cancelOrder(50L, 1L, false))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("Restored stock quantity cannot exceed");
+
+        verify(orderRepository, never()).save(any());
+    }
 }

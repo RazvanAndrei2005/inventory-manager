@@ -29,6 +29,8 @@ import java.util.List;
 @Service
 public class ProductService {
 
+    public static final int MAX_STOCK_QUANTITY = 1_000_000_000;
+
     private final ProductRepository productRepository;
     private final CategoryRepository categoryRepository;
     private final OrderItemRepository orderItemRepository;
@@ -46,6 +48,7 @@ public class ProductService {
 
     @Transactional
     public ProductResponseDto createProduct(ProductRequestDto productRequestDto) {
+        validateStockBounds(productRequestDto.getStockQuantity());
         String sku = productRequestDto.getSku().trim();
         String name = productRequestDto.getName().trim();
         if (productRepository.existsBySku(sku)) {
@@ -120,7 +123,11 @@ public class ProductService {
         }
         Product product = productRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Product not found with id: " + id));
-        product.setStockQuantity(product.getStockQuantity() + quantity);
+        long updatedStock = (long) product.getStockQuantity() + quantity;
+        if (updatedStock > MAX_STOCK_QUANTITY) {
+            throw new BadRequestException("Stock quantity cannot exceed " + MAX_STOCK_QUANTITY);
+        }
+        product.setStockQuantity((int) updatedStock);
         productRepository.save(product);
         stockMovementService.recordMovementForCurrentUser(
                 product,
@@ -134,6 +141,7 @@ public class ProductService {
 
     @Transactional
     public ProductResponseDto updateProduct(Long id, ProductRequestDto productRequestDto) {
+        validateStockBounds(productRequestDto.getStockQuantity());
         Product product = productRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Product not found with id: " + id));
         String sku = productRequestDto.getSku().trim();
@@ -181,6 +189,12 @@ public class ProductService {
             throw new ResourceNotFoundException("Category not found with id: " + categoryId);
         }
         return productRepository.findByCategoryId(categoryId, pageable).map(this::mapToResponseDto);
+    }
+
+    private void validateStockBounds(Integer stockQuantity) {
+        if (stockQuantity == null || stockQuantity < 0 || stockQuantity > MAX_STOCK_QUANTITY) {
+            throw new BadRequestException("Stock quantity must be between 0 and " + MAX_STOCK_QUANTITY);
+        }
     }
 
     private ProductResponseDto mapToResponseDto(Product product) {
