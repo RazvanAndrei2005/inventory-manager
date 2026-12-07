@@ -84,13 +84,19 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
 
   const effectiveScope: "store" | "my" = isManagerOrAdmin ? (scopeOverride ?? "store") : "my";
+  const browserTz =
+    typeof Intl !== "undefined"
+      ? Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"
+      : "UTC";
 
   const loadDashboard = useCallback(async () => {
     if (!user) return;
     setLoading(true);
     try {
       const [analyticsRes, lowStockList] = await Promise.all([
-        apiFetch<AnalyticsSummary>(`/api/analytics/summary?days=${days}&scope=${effectiveScope}`),
+        apiFetch<AnalyticsSummary>(
+          `/api/analytics/summary?days=${days}&scope=${effectiveScope}&tz=${encodeURIComponent(browserTz)}`
+        ),
         apiFetch<Product[]>("/api/products/low-stock?threshold=5"),
       ]);
       setSummary(analyticsRes);
@@ -128,7 +134,7 @@ export default function DashboardPage() {
     } finally {
       setLoading(false);
     }
-  }, [user, days, effectiveScope]);
+  }, [user, days, effectiveScope, browserTz]);
 
   useEffect(() => {
     queueMicrotask(() => {
@@ -325,7 +331,7 @@ export default function DashboardPage() {
                   {effectiveScope === "store" ? "Revenue Trend" : "Spending Trend"} (Last {days} Days)
                 </h2>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  Hover any bar to inspect daily non-cancelled order volume and revenue (UTC).
+                  Hover any bar to inspect daily non-cancelled order volume and revenue ({browserTz}).
                 </p>
               </div>
               <div className="text-right">

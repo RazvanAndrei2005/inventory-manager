@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Ban, CheckCircle2, Download, FileText, Plus, Trash2, X } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/context/AuthContext";
-import { ApiError, apiFetch, downloadFile } from "@/lib/api";
+import { ApiError, apiFetch, downloadFile, fetchAllPages } from "@/lib/api";
 import type { Order, OrderStatus, PageResponse, Product } from "@/types/api";
 
 const NEXT_STATUS: Partial<Record<OrderStatus, OrderStatus>> = {
@@ -49,6 +49,10 @@ export default function OrdersPage() {
       const params = new URLSearchParams({ page: String(page), size: "10", sort: "createdAt,desc" });
       if (statusFilter) params.set("status", statusFilter);
       const data = await apiFetch<PageResponse<Order>>(`${endpoint}?${params.toString()}`);
+      if (data.content.length === 0 && data.totalElements > 0 && page > 0) {
+        setPage(Math.max(0, data.totalPages - 1));
+        return;
+      }
       setOrders(data);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to load orders");
@@ -59,8 +63,8 @@ export default function OrdersPage() {
 
   const loadProducts = useCallback(async () => {
     try {
-      const res = await apiFetch<PageResponse<Product>>("/api/products?size=500");
-      setProducts(res.content);
+      const all = await fetchAllPages<Product>("/api/products");
+      setProducts(all);
     } catch {
       // keep existing dropdown list on transient failure
     }
@@ -143,6 +147,10 @@ export default function OrdersPage() {
     if (statusFilter) params.set("status", statusFilter);
     void handleDownload("csv", `/api/orders/export?${params.toString()}`, "orders.csv");
   };
+
+  const selectedProductIds = new Set(draftItems.map((d) => d.productId).filter(Boolean));
+  const canAddMoreOrderItems =
+    draftItems.length < 100 && (products.length === 0 || draftItems.length < products.length);
 
   const estimatedTotal = draftItems.reduce((sum, item) => {
     const product = products.find((p) => String(p.id) === item.productId);
@@ -397,15 +405,20 @@ export default function OrdersPage() {
                       className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
                     >
                       <option value="">Select product</option>
-                      {products.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name} (${p.price.toFixed(2)} — stock: {p.stockQuantity})
-                        </option>
-                      ))}
+                      {products.map((p) => {
+                        const takenByOtherRow =
+                          selectedProductIds.has(String(p.id)) && item.productId !== String(p.id);
+                        return (
+                          <option key={p.id} value={p.id} disabled={takenByOtherRow}>
+                            {p.name} (${p.price.toFixed(2)} — stock: {p.stockQuantity})
+                          </option>
+                        );
+                      })}
                     </select>
                     <input
                       type="number"
                       min="1"
+                      max="1000000"
                       required
                       value={item.quantity}
                       onChange={(e) => {
@@ -428,13 +441,21 @@ export default function OrdersPage() {
                 ))}
               </div>
 
-              <button
-                type="button"
-                onClick={() => setDraftItems([...draftItems, { productId: "", quantity: "1" }])}
-                className="text-xs font-medium text-indigo-400 hover:text-indigo-300 cursor-pointer"
-              >
-                + Add another product
-              </button>
+              {canAddMoreOrderItems && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextAvailable = products.find((p) => !selectedProductIds.has(String(p.id)));
+                    setDraftItems([
+                      ...draftItems,
+                      { productId: nextAvailable ? String(nextAvailable.id) : "", quantity: "1" },
+                    ]);
+                  }}
+                  className="text-xs font-medium text-indigo-400 hover:text-indigo-300 cursor-pointer"
+                >
+                  + Add another product
+                </button>
+              )}
 
               <div className="flex items-center justify-between border-t border-slate-800 pt-4">
                 <span className="text-sm text-slate-300">

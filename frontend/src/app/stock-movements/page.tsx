@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Download, Plus, X } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/context/AuthContext";
-import { ApiError, apiFetch, downloadFile } from "@/lib/api";
+import { ApiError, apiFetch, downloadFile, fetchAllPages } from "@/lib/api";
 import type { PageResponse, Product, StockMovement, StockMovementType } from "@/types/api";
 
 const TYPE_STYLES: Record<StockMovementType, string> = {
@@ -78,8 +78,8 @@ export default function StockMovementsPage() {
 
   const loadProducts = useCallback(async () => {
     try {
-      const res = await apiFetch<PageResponse<Product>>("/api/products?size=500");
-      setProducts(res.content);
+      const all = await fetchAllPages<Product>("/api/products");
+      setProducts(all);
     } catch {
       // keep existing dropdown list on transient failure
     }

@@ -1,4 +1,4 @@
-import type { ApiErrorResponse, JwtResponse } from "@/types/api";
+import type { ApiErrorResponse, JwtResponse, PageResponse } from "@/types/api";
 
 export const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/+$/, "") ||
@@ -242,6 +242,21 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
     return (await res.json()) as T;
   }
   return (await res.text()) as unknown as T;
+}
+
+export async function fetchAllPages<T>(basePath: string, pageSize = 200): Promise<T[]> {
+  const items: T[] = [];
+  const separator = basePath.includes("?") ? "&" : "?";
+  for (let page = 0; page < 50; page++) {
+    const res = await apiFetch<PageResponse<T>>(
+      `${basePath}${separator}page=${page}&size=${pageSize}`
+    );
+    items.push(...res.content);
+    if (res.last || res.content.length === 0 || page + 1 >= res.totalPages) {
+      break;
+    }
+  }
+  return items;
 }
 
 function extractFilename(res: Response, fallbackFilename: string): string {

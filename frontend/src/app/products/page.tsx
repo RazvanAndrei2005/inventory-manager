@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Download, PackagePlus, Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/context/AuthContext";
-import { ApiError, apiFetch, downloadFile } from "@/lib/api";
+import { ApiError, apiFetch, downloadFile, fetchAllPages } from "@/lib/api";
 import type { Category, PageResponse, Product } from "@/types/api";
 
 export default function ProductsPage() {
@@ -53,6 +53,10 @@ export default function ProductsPage() {
       params.set("page", String(page));
       params.set("size", "10");
       const data = await apiFetch<PageResponse<Product>>(`/api/products?${params.toString()}`);
+      if (data.content.length === 0 && data.totalElements > 0 && page > 0) {
+        setPage(Math.max(0, data.totalPages - 1));
+        return;
+      }
       setProducts(data);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to load products");
@@ -80,8 +84,8 @@ export default function ProductsPage() {
   }, [loadProducts]);
 
   useEffect(() => {
-    apiFetch<PageResponse<Category>>("/api/categories?size=500&sort=name,asc")
-      .then((res) => setCategories(res.content))
+    fetchAllPages<Category>("/api/categories?sort=name,asc")
+      .then((all) => setCategories(all))
       .catch(() => {});
   }, []);
 

@@ -22,7 +22,7 @@ Designed with production-grade security and data integrity: **rotating SHA-256 r
 | **Web Application (Frontend)** | Vercel (Next.js 16) | [https://inventorymanager-livid.vercel.app](https://inventorymanager-livid.vercel.app) |
 | **REST API (Backend)** | Render (Docker, JRE 25) | [https://inventory-manager-cyfw.onrender.com](https://inventory-manager-cyfw.onrender.com) |
 | **Liveness Probe** | Spring Boot / Actuator | [`GET /api/health`](https://inventory-manager-cyfw.onrender.com/api/health) · [`GET /actuator/health`](https://inventory-manager-cyfw.onrender.com/actuator/health) |
-| **Database** | Neon Serverless PostgreSQL 16 | Pooled JDBC runtime + Unpooled Flyway (`V1`–`V5`) |
+| **Database** | Neon Serverless PostgreSQL 16 | Pooled JDBC runtime + Unpooled Flyway (`V1`–`V6`) |
 
 > **Uptime Note:** A scheduled keep-alive check pings `/api/health` every 10 minutes to keep the Render container warm. After a fresh deployment or container restart, startup may still take **30–60 seconds** while the JVM and Flyway initialize.
 
@@ -53,7 +53,7 @@ flowchart LR
 
     subgraph DataLayer["Data & Schema (Neon)"]
         NeonPool[("Neon PostgreSQL 16 (Pooled JDBC)")]
-        Flyway["Flyway Migrations (V1-V5 Unpooled)"]
+        Flyway["Flyway Migrations (V1-V6 Unpooled)"]
     end
 
     Browser -->|"HTTPS + Bearer JWT"| ReqId
@@ -116,7 +116,7 @@ Role management, instant account disablement (revoking active refresh tokens), s
 | Layer | Technologies |
 | --- | --- |
 | **Backend** | Java 25, Spring Boot 4.1.1, Spring Security, Spring Data JPA / Hibernate, Bean Validation, Spring Boot Actuator, OpenPDF 2.0.3, JJWT 0.12.6, SpringDoc OpenAPI 3 |
-| **Database** | PostgreSQL 16 (Neon in production, Docker Compose locally), Flyway (`V1`–`V5`), `ddl-auto=validate` |
+| **Database** | PostgreSQL 16 (Neon in production, Docker Compose locally), Flyway (`V1`–`V6`), `ddl-auto=validate` |
 | **Frontend** | Next.js 16.4 (App Router, Turbopack), React 19, TypeScript 5, Tailwind CSS 4, Lucide Icons |
 | **Testing** | JUnit 5, Mockito, AssertJ, MockMvc, Testcontainers (PostgreSQL 16), Playwright (Chromium E2E), ESLint |
 | **DevOps & CI** | Multi-stage Alpine JRE 25 `Dockerfile` (non-root user, `MaxRAMPercentage=75%`), GitHub Actions CI (Backend + Frontend/E2E) |
@@ -128,7 +128,7 @@ Role management, instant account disablement (revoking active refresh tokens), s
 * **Hardened JWT & Refresh Rotation**:
   * **15-minute** stateless access tokens (`jti` UUID claims) kept strictly **in JavaScript memory** on the frontend (never written to `localStorage`) with `BroadcastChannel` tab synchronization and automatic `/login` redirect on session expiry.
   * **7-day** single-use refresh tokens stored as **SHA-256 hashes** in PostgreSQL, rotated under **`PESSIMISTIC_WRITE` (`SELECT ... FOR UPDATE`)** locks with automatic token-family revocation on reuse detection.
-  * **Immediate Logout Revocation**: `POST /api/auth/logout` revokes both the refresh token in PostgreSQL and the active bearer access token via `RevokedAccessTokenService`.
+  * **Immediate Logout Revocation**: `POST /api/auth/logout` revokes both the refresh token in PostgreSQL and the active bearer access token via `RevokedAccessTokenService` (backed by an in-memory cache + durable `revoked_access_tokens` table).
 * **Concurrency & Data Integrity**:
   * `@Version` optimistic locking on `Product` prevents lost stock updates under concurrent orders (`409 Conflict`).
   * Orders sort line items deterministically by `productId` to prevent deadlocks, lock `unitPrice` at purchase time, record `SALE` movements, and restore stock (`ADJUSTMENT`) upon cancellation.
@@ -160,8 +160,8 @@ inventory-manager/
 │   ├── specification/   # Dynamic JPA Specifications (Product, StockMovement, AdminAuditLog)
 │   └── util/            # CsvExportUtil (batched & formula-safe), ExportResponseUtil
 ├── src/main/resources/db/migration/
-│   └── V1..V5__*.sql    # Flyway schema migrations (users, products, stock_movements, orders, refresh_tokens, admin_audit_logs)
-├── src/test/java/       # 80 unit tests + Testcontainers PostgreSQL integration suites
+│   └── V1..V6__*.sql    # Flyway schema migrations (users, products, stock_movements, orders, refresh_tokens, admin_audit_logs, revoked_access_tokens)
+├── src/test/java/       # 86 unit tests + Testcontainers PostgreSQL integration suites
 └── frontend/
     ├── src/app/         # Next.js 16 routes (/, /login, /register, /products, /categories, /orders, /stock-movements, /admin/users)
     ├── src/components/  # AppShell role-aware navigation layout
@@ -202,7 +202,7 @@ Copy `.env.example` to `.env` (gitignored). Required secrets intentionally have 
 # Start PostgreSQL 16 container
 docker compose up -d
 
-# Start Spring Boot API on http://localhost:8081 (Flyway runs V1-V5 automatically)
+# Start Spring Boot API on http://localhost:8081 (Flyway runs V1-V6 automatically)
 ./mvnw spring-boot:run
 ```
 
@@ -285,7 +285,7 @@ npm run test:e2e
 | `GET` | `/api/orders/{id}/packing-slip` | Owner / Privileged | Download `order-{id}-packing-slip.pdf` |
 | `PATCH` | `/api/orders/{id}/status` | `ADMIN`, `MANAGER` | Advance order workflow status |
 | `POST` | `/api/orders/{id}/cancel` | Owner / Privileged | Cancel `PENDING`/`CONFIRMED` order and restore stock |
-| `GET` | `/api/analytics/summary` | Authenticated | KPIs, daily revenue series (`days=1..90`), status breakdown & top products |
+| `GET` | `/api/analytics/summary` | Authenticated | KPIs, timezone-aware daily revenue series (`days=1..90`, `tz`), status breakdown & top products |
 
 ### Observability (`/api/health`, `/actuator`)
 

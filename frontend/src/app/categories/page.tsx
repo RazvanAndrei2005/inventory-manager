@@ -25,6 +25,10 @@ export default function CategoriesPage() {
     setError(null);
     try {
       const res = await apiFetch<PageResponse<Category>>(`/api/categories?page=${page}&size=10&sort=name,asc`);
+      if (res.content.length === 0 && res.totalElements > 0 && page > 0) {
+        setPage(Math.max(0, res.totalPages - 1));
+        return;
+      }
       setData(res);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to load categories");
