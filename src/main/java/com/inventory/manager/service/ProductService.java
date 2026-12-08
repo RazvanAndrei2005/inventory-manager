@@ -15,6 +15,7 @@ import com.inventory.manager.repository.OrderItemRepository;
 import com.inventory.manager.repository.ProductRepository;
 import com.inventory.manager.specification.ProductSpecification;
 import com.inventory.manager.util.CsvExportUtil;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -35,15 +36,26 @@ public class ProductService {
     private final CategoryRepository categoryRepository;
     private final OrderItemRepository orderItemRepository;
     private final StockMovementService stockMovementService;
+    private final ProductImageStorageService productImageStorageService;
 
     public ProductService(ProductRepository productRepository,
                           CategoryRepository categoryRepository,
                           OrderItemRepository orderItemRepository,
                           StockMovementService stockMovementService) {
+        this(productRepository, categoryRepository, orderItemRepository, stockMovementService, null);
+    }
+
+    @Autowired
+    public ProductService(ProductRepository productRepository,
+                          CategoryRepository categoryRepository,
+                          OrderItemRepository orderItemRepository,
+                          StockMovementService stockMovementService,
+                          ProductImageStorageService productImageStorageService) {
         this.productRepository = productRepository;
         this.categoryRepository = categoryRepository;
         this.orderItemRepository = orderItemRepository;
         this.stockMovementService = stockMovementService;
+        this.productImageStorageService = productImageStorageService;
     }
 
     @Transactional
@@ -180,6 +192,13 @@ public class ProductService {
         if (orderItemRepository.existsByProductId(id)) {
             throw new ConflictException("Cannot delete product with id " + id + " because it is referenced by existing orders");
         }
+        if (productImageStorageService != null) {
+            productRepository.findById(id).ifPresent(product -> {
+                if (product.getImageKey() != null && !product.getImageKey().isBlank()) {
+                    productImageStorageService.delete(id, product.getImageKey());
+                }
+            });
+        }
         productRepository.deleteById(id);
     }
 
@@ -197,7 +216,7 @@ public class ProductService {
         }
     }
 
-    private ProductResponseDto mapToResponseDto(Product product) {
+    public ProductResponseDto mapToResponseDto(Product product) {
         ProductResponseDto productResponseDto = new ProductResponseDto();
         productResponseDto.setId(product.getId());
         productResponseDto.setSku(product.getSku());

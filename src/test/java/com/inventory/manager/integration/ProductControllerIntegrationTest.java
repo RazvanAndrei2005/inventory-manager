@@ -6,14 +6,23 @@ import com.inventory.manager.entity.Product;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.web.servlet.MvcResult;
 
+import javax.imageio.ImageIO;
+import java.awt.Color;
+import java.awt.Graphics2D;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -210,5 +219,72 @@ class ProductControllerIntegrationTest extends AbstractIntegrationTest {
                 .andExpect(content().contentTypeCompatibleWith("text/csv"))
                 .andExpect(content().string(containsString("SKU-GM-1")))
                 .andExpect(content().string(not(containsString("SKU-DL-1"))));
+    }
+
+    @Test
+    void uploadServeCacheAndDeleteProductImage_enforcesRolesValidatesFormatAndSupportsEtag304() throws Exception {
+        String managerToken = loginAndGetToken("manager", "manager123");
+        String userToken = registerAndGetToken("img_user", "img_user@example.com", "password123");
+
+        Category category = categoryRepository.save(new Category(null, "Cameras", "Optics"));
+        Product product = productRepository.save(
+                new Product(null, "4K Webcam", "SKU-CAM-1", new BigDecimal("129.99"), 10, null, category)
+        );
+
+        BufferedImage img = new BufferedImage(32, 32, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = img.createGraphics();
+        g.setColor(Color.CYAN);
+        g.fillRect(0, 0, 32, 32);
+        g.dispose();
+        ByteArrayOutputStream pngOut = new ByteArrayOutputStream();
+        ImageIO.write(img, "png", pngOut);
+
+        MockMultipartFile validPng = new MockMultipartFile("file", "webcam.png", "image/png", pngOut.toByteArray());
+        MockMultipartFile evilSvg = new MockMultipartFile(
+                "file", "xss.svg", "image/svg+xml", "<svg onload='alert(1)'/>".getBytes(StandardCharsets.UTF_8)
+        );
+
+        // USER cannot upload -> 403
+        mockMvc.perform(multipart("/api/products/{id}/image", product.getId())
+                        .file(validPng)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken))
+                .andExpect(status().isForbidden());
+
+        // SVG rejected by magic-byte check -> 400
+        mockMvc.perform(multipart("/api/products/{id}/image", product.getId())
+                        .file(evilSvg)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + managerToken))
+                .andExpect(status().isBadRequest());
+
+        // MANAGER uploads valid PNG -> 200 with imageUrl
+        mockMvc.perform(multipart("/api/products/{id}/image", product.getId())
+                        .file(validPng)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + managerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.imageUrl", containsString("/api/products/" + product.getId() + "/image?v=")));
+
+        // Public GET serves image bytes with ETag and immutable Cache-Control without auth header
+        MvcResult getResult = mockMvc.perform(get("/api/products/{id}/image", product.getId()))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.IMAGE_PNG))
+                .andExpect(header().exists(HttpHeaders.ETAG))
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, containsString("immutable")))
+                .andReturn();
+
+        String etag = getResult.getResponse().getHeader(HttpHeaders.ETAG);
+
+        // Conditional GET with matching If-None-Match returns 304 Not Modified
+        mockMvc.perform(get("/api/products/{id}/image", product.getId())
+                        .header(HttpHeaders.IF_NONE_MATCH, etag))
+                .andExpect(status().isNotModified());
+
+        // MANAGER deletes product image -> imageUrl cleared and GET returns 404
+        mockMvc.perform(delete("/api/products/{id}/image", product.getId())
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + managerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.imageUrl").isEmpty());
+
+        mockMvc.perform(get("/api/products/{id}/image", product.getId()))
+                .andExpect(status().isNotFound());
     }
 }

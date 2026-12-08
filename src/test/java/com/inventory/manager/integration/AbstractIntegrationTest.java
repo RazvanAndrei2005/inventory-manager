@@ -5,6 +5,7 @@ import com.inventory.manager.dto.RegisterRequestDto;
 import com.inventory.manager.repository.AdminAuditLogRepository;
 import com.inventory.manager.repository.CategoryRepository;
 import com.inventory.manager.repository.OrderRepository;
+import com.inventory.manager.repository.ProductImageRepository;
 import com.inventory.manager.repository.ProductRepository;
 import com.inventory.manager.repository.RefreshTokenRepository;
 import com.inventory.manager.repository.UserRepository;
@@ -57,6 +58,9 @@ public abstract class AbstractIntegrationTest {
     protected ProductRepository productRepository;
 
     @Autowired
+    protected ProductImageRepository productImageRepository;
+
+    @Autowired
     protected CategoryRepository categoryRepository;
 
     @Autowired
@@ -74,6 +78,7 @@ public abstract class AbstractIntegrationTest {
         adminAuditLogRepository.deleteAll();
         refreshTokenRepository.deleteAll();
         orderRepository.deleteAll();
+        productImageRepository.deleteAll();
         productRepository.deleteAll();
         categoryRepository.deleteAll();
         userRepository.findAll().stream()
