@@ -11,7 +11,7 @@
 
 A full-stack inventory, order fulfillment, and operations platform built with **Spring Boot 4 (Java 25)**, **Next.js 16 (React 19, TypeScript, Tailwind CSS)**, and **PostgreSQL 16 (Flyway)**.
 
-Designed with production-grade security and data integrity: **rotating SHA-256 refresh tokens with reuse detection**, **in-memory JWT access tokens with immediate logout revocation**, **role-based access control (`ADMIN`, `MANAGER`, `USER`)**, **`@Version` optimistic locking**, **stock & admin audit trails**, **interactive analytics charts**, **RFC-4180 CSV & OpenPDF invoice/packing-slip exports**, **Testcontainers + Playwright E2E suites**, and **`X-Request-Id` MDC observability**.
+Designed with production-grade security and data integrity: **rotating SHA-256 refresh tokens with reuse detection**, **in-memory JWT access tokens with immediate logout revocation**, **role-based access control (`ADMIN`, `MANAGER`, `USER`)**, **`@Version` optimistic locking**, **pluggable S3/Cloudflare R2 + PostgreSQL product image uploads**, **stock & admin audit trails**, **interactive analytics charts**, **RFC-4180 CSV & OpenPDF invoice/packing-slip exports**, **Testcontainers + Playwright E2E suites**, and **`X-Request-Id` MDC observability**.
 
 ---
 
@@ -22,7 +22,7 @@ Designed with production-grade security and data integrity: **rotating SHA-256 r
 | **Web Application (Frontend)** | Vercel (Next.js 16) | [https://inventorymanager-livid.vercel.app](https://inventorymanager-livid.vercel.app) |
 | **REST API (Backend)** | Render (Docker, JRE 25) | [https://inventory-manager-cyfw.onrender.com](https://inventory-manager-cyfw.onrender.com) |
 | **Liveness Probe** | Spring Boot / Actuator | [`GET /api/health`](https://inventory-manager-cyfw.onrender.com/api/health) · [`GET /actuator/health`](https://inventory-manager-cyfw.onrender.com/actuator/health) |
-| **Database** | Neon Serverless PostgreSQL 16 | Pooled JDBC runtime + Unpooled Flyway (`V1`–`V6`) |
+| **Database** | Neon Serverless PostgreSQL 16 | Pooled JDBC runtime + Unpooled Flyway (`V1`–`V7`) |
 
 > **Uptime Note:** A scheduled keep-alive check pings `/api/health` every 10 minutes to keep the Render container warm. After a fresh deployment or container restart, startup may still take **30–60 seconds** while the JVM and Flyway initialize.
 
@@ -53,7 +53,7 @@ flowchart LR
 
     subgraph DataLayer["Data & Schema (Neon)"]
         NeonPool[("Neon PostgreSQL 16 (Pooled JDBC)")]
-        Flyway["Flyway Migrations (V1-V6 Unpooled)"]
+        Flyway["Flyway Migrations (V1-V7 Unpooled)"]
     end
 
     Browser -->|"HTTPS + Bearer JWT"| ReqId
@@ -115,8 +115,8 @@ Role management, instant account disablement (revoking active refresh tokens), s
 
 | Layer | Technologies |
 | --- | --- |
-| **Backend** | Java 25, Spring Boot 4.1.1, Spring Security, Spring Data JPA / Hibernate, Bean Validation, Spring Boot Actuator, OpenPDF 2.0.3, JJWT 0.12.6, SpringDoc OpenAPI 3 |
-| **Database** | PostgreSQL 16 (Neon in production, Docker Compose locally), Flyway (`V1`–`V6`), `ddl-auto=validate` |
+| **Backend** | Java 25, Spring Boot 4.1.1, Spring Security, Spring Data JPA / Hibernate, Bean Validation, Spring Boot Actuator, AWS SDK v2 S3, OpenPDF 2.0.3, JJWT 0.12.6, SpringDoc OpenAPI 3 |
+| **Database** | PostgreSQL 16 (Neon in production, Docker Compose locally), Flyway (`V1`–`V7`), `ddl-auto=validate` |
 | **Frontend** | Next.js 16.4 (App Router, Turbopack), React 19, TypeScript 5, Tailwind CSS 4, Lucide Icons |
 | **Testing** | JUnit 5, Mockito, AssertJ, MockMvc, Testcontainers (PostgreSQL 16), Playwright (Chromium E2E), ESLint |
 | **DevOps & CI** | Multi-stage Alpine JRE 25 `Dockerfile` (non-root user, `MaxRAMPercentage=75%`), GitHub Actions CI (Backend + Frontend/E2E) |
@@ -135,6 +135,9 @@ Role management, instant account disablement (revoking active refresh tokens), s
 * **Security & Abuse Resistance**:
   * Bounded, atomic per-IP sliding window rate limiter (`AuthRateLimitFilter`) with scheduled expiry eviction on `/api/auth/*`.
   * Escaped SQL `LIKE` wildcards (`%`, `_`, `\`) in dynamic JPA Specifications, BCrypt 72-char password bounds, and OWASP spreadsheet formula-injection neutralization (`=`, `+`, `-`, `@`, `\t`, `\r`) in CSV exports.
+* **Pluggable Product Media Storage**:
+  * Supports **S3-compatible object storage** (Cloudflare R2, AWS S3, MinIO) via AWS SDK v2 with an automatic **zero-config PostgreSQL fallback** (`product_images` binary table isolated from `products` queries) when S3 credentials are omitted.
+  * Enforces **magic-byte signature inspection** (`PNG`, `JPEG`, `WebP`, `GIF` — rejecting `SVG` XSS payloads), **header-level dimension bomb protection** (`≤ 4096×4096`), automatic proportional downscaling (`≤ 800px`), and immutable `ETag` / `304 Not Modified` HTTP caching.
 * **Reports, Documents & Analytics**:
   * Bounded paginated batch CSV exports (`products.csv`, `stock-movements.csv`, `orders.csv`) and locale-safe OpenPDF documents (`order-{id}-invoice.pdf`, `order-{id}-packing-slip.pdf`).
   * Pure SQL aggregate analytics (`GET /api/analytics/summary`) with role-isolated scopes (`store` for `ADMIN` / `MANAGER`, `my` for `USER`).
@@ -160,8 +163,8 @@ inventory-manager/
 │   ├── specification/   # Dynamic JPA Specifications (Product, StockMovement, AdminAuditLog)
 │   └── util/            # CsvExportUtil (batched & formula-safe), ExportResponseUtil
 ├── src/main/resources/db/migration/
-│   └── V1..V6__*.sql    # Flyway schema migrations (users, products, stock_movements, orders, refresh_tokens, admin_audit_logs, revoked_access_tokens)
-├── src/test/java/       # 86 unit tests + Testcontainers PostgreSQL integration suites
+│   └── V1..V7__*.sql    # Flyway schema migrations (users, products, stock_movements, orders, refresh_tokens, admin_audit_logs, revoked_access_tokens, product_images)
+├── src/test/java/       # 94 unit tests + Testcontainers PostgreSQL integration suites
 └── frontend/
     ├── src/app/         # Next.js 16 routes (/, /login, /register, /products, /categories, /orders, /stock-movements, /admin/users)
     ├── src/components/  # AppShell role-aware navigation layout
@@ -195,6 +198,9 @@ Copy `.env.example` to `.env` (gitignored). Required secrets intentionally have 
 | `CORS_ALLOWED_ORIGINS` | Allowed frontend origins | `http://localhost:3000` |
 | `JWT_EXPIRATION_MS` | *(Optional)* Access token TTL | `900000` (15m) |
 | `JWT_REFRESH_EXPIRATION_MS` | *(Optional)* Refresh token TTL | `604800000` (7d) |
+| `STORAGE_MODE` | *(Optional)* Image backend (`auto`, `s3`, `database`) | `auto` |
+| `S3_BUCKET` / `S3_ACCESS_KEY` / `S3_SECRET_KEY` | *(Optional)* S3 / Cloudflare R2 / MinIO credentials | Omit for automatic PostgreSQL fallback |
+| `S3_ENDPOINT` / `S3_REGION` / `S3_PUBLIC_BASE_URL` | *(Optional)* Custom S3 endpoint, region & CDN base URL | `auto` |
 
 ### 2. Run Backend & Database
 
@@ -202,7 +208,7 @@ Copy `.env.example` to `.env` (gitignored). Required secrets intentionally have 
 # Start PostgreSQL 16 container
 docker compose up -d
 
-# Start Spring Boot API on http://localhost:8081 (Flyway runs V1-V6 automatically)
+# Start Spring Boot API on http://localhost:8081 (Flyway runs V1-V7 automatically)
 ./mvnw spring-boot:run
 ```
 
@@ -267,6 +273,8 @@ npm run test:e2e
 | `GET` | `/api/products/low-stock` | Authenticated | Products at or below `threshold` (default `5`) |
 | `GET` | `/api/products/export` | Authenticated | Download filtered `products.csv` |
 | `POST` / `PUT` | `/api/products`, `/api/products/{id}` | `ADMIN`, `MANAGER` | Create or update product (records stock movement) |
+| `POST` / `DELETE` | `/api/products/{id}/image` | `ADMIN`, `MANAGER` | Upload (`multipart/form-data`, ≤ 5 MB) or remove product image |
+| `GET` | `/api/products/{id}/image` | Public | Serve cached product thumbnail (`ETag` + `304 Not Modified`) |
 | `PATCH` | `/api/products/{id}/restock` | `ADMIN`, `MANAGER` | Increment stock (`quantity > 0`; records `RESTOCK`) |
 | `DELETE` | `/api/products/{id}` | `ADMIN` | Delete product (`409` if referenced by orders) |
 

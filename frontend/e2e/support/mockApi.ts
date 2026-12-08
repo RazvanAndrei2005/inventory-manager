@@ -97,6 +97,7 @@ export async function setupApi(page: Page): Promise<void> {
   const orders: Order[] = [];
   const stockMovements: StockMovement[] = [];
   const auditLogs: AdminAuditLog[] = [];
+  const productImages = new Map<number, { contentType: string; data: Buffer }>();
   let nextProductId = 3;
   let nextOrderId = 101;
   let nextItemId = 1;
@@ -191,6 +192,25 @@ export async function setupApi(page: Page): Promise<void> {
         return route.fulfill({ status: 204 });
       }
 
+      // Public product image endpoint (matches SecurityConfig permitAll for browser <img> tags)
+      const publicImageMatch = /^\/api\/products\/(\d+)\/image$/.exec(path);
+      if (publicImageMatch && method === "GET") {
+        const productId = Number(publicImageMatch[1]);
+        const stored = productImages.get(productId);
+        if (!stored) {
+          return json(route, { status: 404, message: "No image found" }, 404);
+        }
+        return route.fulfill({
+          status: 200,
+          contentType: stored.contentType,
+          headers: {
+            "Access-Control-Allow-Origin": "*",
+            "Cache-Control": "public, max-age=31536000, immutable",
+          },
+          body: stored.data,
+        });
+      }
+
       const actor = resolveUser(route);
       if (!actor) {
         return json(route, { status: 401, error: "Unauthorized", message: "Authentication required" }, 401);
@@ -243,6 +263,57 @@ export async function setupApi(page: Page): Promise<void> {
         return json(route, created, 201);
       }
 
+      const productMatch = /^\/api\/products\/(\d+)$/.exec(path);
+      if (productMatch && method === "PUT") {
+        const productId = Number(productMatch[1]);
+        const existing = products.find((p) => p.id === productId);
+        if (!existing) {
+          return json(route, { status: 404, message: "Product not found" }, 404);
+        }
+        const body = request.postDataJSON() as {
+          name: string;
+          sku: string;
+          price: number;
+          stockQuantity: number;
+          categoryId: number;
+        };
+        existing.name = body.name;
+        existing.sku = body.sku;
+        existing.price = Number(body.price);
+        existing.stockQuantity = Number(body.stockQuantity);
+        existing.category = categories.find((c) => c.id === Number(body.categoryId)) ?? existing.category;
+        return json(route, existing);
+      }
+
+      const authImageMatch = /^\/api\/products\/(\d+)\/image$/.exec(path);
+      if (authImageMatch && method === "POST") {
+        const productId = Number(authImageMatch[1]);
+        const existing = products.find((p) => p.id === productId);
+        if (!existing) {
+          return json(route, { status: 404, message: "Product not found" }, 404);
+        }
+        // Valid 1x1 indigo PNG
+        const pngBase64 =
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+        productImages.set(productId, {
+          contentType: "image/png",
+          data: Buffer.from(pngBase64, "base64"),
+        });
+        existing.imageUrl = `/api/products/${productId}/image?v=${Date.now()}`;
+        return json(route, existing);
+      }
+
+      if (authImageMatch && method === "DELETE") {
+        const productId = Number(authImageMatch[1]);
+        const existing = products.find((p) => p.id === productId);
+        if (!existing) {
+          return json(route, { status: 404, message: "Product not found" }, 404);
+        }
+        productImages.delete(productId);
+        existing.imageUrl = null;
+        return json(route, existing);
+      }
+
       if ((path === "/api/orders" || path === "/api/orders/my") && method === "GET") {
         const statusQ = url.searchParams.get("status") || "";
         const filtered = orders
@@ -271,6 +342,7 @@ export async function setupApi(page: Page): Promise<void> {
             quantity: qty,
             unitPrice: product.price,
             lineTotal: Number((product.price * qty).toFixed(2)),
+            productImageUrl: product.imageUrl ?? null,
           };
         });
         const totalAmount = orderItems.reduce((sum, item) => sum + item.lineTotal, 0);

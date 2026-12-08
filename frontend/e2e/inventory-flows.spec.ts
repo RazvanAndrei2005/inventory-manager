@@ -182,4 +182,77 @@ test.describe("Inventory Manager E2E Flows", () => {
     await page.getByRole("group", { name: "Analytics time window" }).getByRole("button", { name: "7D" }).click();
     await expect(page.getByRole("heading", { name: "Revenue Trend (Last 7 Days)" })).toBeVisible();
   });
+
+  test("product image upload: uploads PNG thumbnail, renders it in products and orders, and removes it on edit", async ({
+    page,
+  }) => {
+    await signInAsAdmin(page);
+
+    await page.getByRole("navigation").getByRole("link", { name: "Products", exact: true }).click();
+    await expect(page).toHaveURL("/products");
+
+    await page.getByRole("button", { name: "New Product" }).click();
+    const createModal = page.locator("div.fixed").filter({ hasText: "Create Product" });
+    await expect(createModal).toBeVisible();
+
+    const pngBuffer = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+      "base64"
+    );
+    await createModal.getByLabel("Product image file").setInputFiles({
+      name: "webcam-thumb.png",
+      mimeType: "image/png",
+      buffer: pngBuffer,
+    });
+    await expect(createModal.getByText(/webcam-thumb\.png/)).toBeVisible();
+
+    await fieldByLabel(createModal, "Name").fill("4K Studio Webcam");
+    await fieldByLabel(createModal, "SKU").fill("SKU-CAM-4K");
+    await fieldByLabel(createModal, "Price").fill("149.00");
+    await fieldByLabel(createModal, "Stock").fill("12");
+    await fieldByLabel(createModal, "Category").selectOption({ index: 1 });
+
+    await createModal.getByRole("button", { name: "Save" }).click();
+    await expect(createModal).toBeHidden();
+
+    const productRow = page
+      .locator("tbody tr")
+      .filter({ hasText: "SKU-CAM-4K" })
+      .filter({ visible: true });
+    const rowImg = productRow.locator("img");
+    await expect(rowImg).toBeVisible();
+    await expect
+      .poll(async () => rowImg.evaluate((el: HTMLImageElement) => el.naturalWidth))
+      .toBeGreaterThan(0);
+
+    // Place an order for the new product and verify thumbnail appears in order items
+    await page.getByRole("navigation").getByRole("link", { name: "Orders", exact: true }).click();
+    await expect(page).toHaveURL("/orders");
+    await page.getByRole("button", { name: "Place Order" }).click();
+    const orderModal = page.locator("div.fixed").filter({ hasText: "Place New Order" });
+    await orderModal.locator("select").selectOption({ label: "4K Studio Webcam ($149.00 — stock: 12)" });
+    await orderModal.locator('input[type="number"]').fill("1");
+    await orderModal.getByRole("button", { name: "Submit Order" }).click();
+    await expect(orderModal).toBeHidden();
+
+    const orderCard = page.locator("div.rounded-xl.border", { hasText: "4K Studio Webcam" }).first();
+    await expect(orderCard.locator("img")).toBeVisible();
+
+    // Remove the product image from Edit Product modal
+    await page.getByRole("navigation").getByRole("link", { name: "Products", exact: true }).click();
+    await expect(page).toHaveURL("/products");
+    const updatedRow = page
+      .locator("tbody tr")
+      .filter({ hasText: "SKU-CAM-4K" })
+      .filter({ visible: true });
+    await updatedRow.getByTitle("Edit").click();
+
+    const editModal = page.locator("div.fixed").filter({ hasText: "Edit Product" });
+    await expect(editModal).toBeVisible();
+    await editModal.getByRole("button", { name: "Remove Image" }).click();
+    await editModal.getByRole("button", { name: "Save" }).click();
+    await expect(editModal).toBeHidden();
+
+    await expect(updatedRow.locator("img")).toHaveCount(0);
+  });
 });
