@@ -37,4 +37,14 @@ public class Product {
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "category_id", nullable = false)
     private Category category;
+
+    @Column(name = "image_url", length = 512)
+    private String imageUrl;
+
+    @Column(name = "image_key", length = 255)
+    private String imageKey;
+
+    public Product(Long id, String name, String sku, BigDecimal price, Integer stockQuantity, Long version, Category category) {
+        this(id, name, sku, price, stockQuantity, version, category, null, null);
+    }
 }

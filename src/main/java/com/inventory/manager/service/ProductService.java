@@ -204,6 +204,7 @@ public class ProductService {
         productResponseDto.setName(product.getName());
         productResponseDto.setPrice(product.getPrice());
         productResponseDto.setStockQuantity(product.getStockQuantity());
+        productResponseDto.setImageUrl(product.getImageUrl());
         if (product.getCategory() != null) {
             CategoryResponseDto categoryDto = new CategoryResponseDto();
             categoryDto.setId(product.getCategory().getId());

@@ -19,4 +19,9 @@ public class OrderItemResponseDto {
     private Integer quantity;
     private BigDecimal unitPrice;
     private BigDecimal lineTotal;
+    private String productImageUrl;
+
+    public OrderItemResponseDto(Long id, Long productId, String productName, String productSku, Integer quantity, BigDecimal unitPrice, BigDecimal lineTotal) {
+        this(id, productId, productName, productSku, quantity, unitPrice, lineTotal, null);
+    }
 }

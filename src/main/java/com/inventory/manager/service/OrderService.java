@@ -246,7 +246,8 @@ public class OrderService {
                             item.getProduct().getSku(),
                             item.getQuantity(),
                             item.getUnitPrice(),
-                            lineTotal
+                            lineTotal,
+                            item.getProduct().getImageUrl()
                     );
                 })
                 .toList();
