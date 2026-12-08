@@ -133,7 +133,8 @@ Role management, instant account disablement (revoking active refresh tokens), s
   * `@Version` optimistic locking on `Product` prevents lost stock updates under concurrent orders (`409 Conflict`).
   * Orders sort line items deterministically by `productId` to prevent deadlocks, lock `unitPrice` at purchase time, record `SALE` movements, and restore stock (`ADJUSTMENT`) upon cancellation.
 * **Security & Abuse Resistance**:
-  * Bounded, atomic per-IP sliding window rate limiter (`AuthRateLimitFilter`) with scheduled expiry eviction on `/api/auth/*`.
+  * Bounded, atomic per-IP sliding window rate limiter (`AuthRateLimitFilter`) with oldest-window eviction under saturation on `/api/auth/*`.
+  * Explicit HTTP security headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`) enforced on both Spring Boot API and Next.js edge responses.
   * Escaped SQL `LIKE` wildcards (`%`, `_`, `\`) in dynamic JPA Specifications, BCrypt 72-char password bounds, and OWASP spreadsheet formula-injection neutralization (`=`, `+`, `-`, `@`, `\t`, `\r`) in CSV exports.
 * **Pluggable Product Media Storage**:
   * Supports **S3-compatible object storage** (Cloudflare R2, AWS S3, MinIO) via AWS SDK v2 with an automatic **zero-config PostgreSQL fallback** (`product_images` binary table isolated from `products` queries) when S3 credentials are omitted.
@@ -152,25 +153,25 @@ Role management, instant account disablement (revoking active refresh tokens), s
 ```text
 inventory-manager/
 ├── src/main/java/com/inventory/manager/
-│   ├── config/          # CorsConfig, DataSeeder, OpenApiConfig, RequestIdFilter, Neon processor
-│   ├── controller/      # Auth, User, Admin, AdminAuditLog, Analytics, Category, Product, Order, StockMovement, Health
+│   ├── config/          # CorsConfig, DataSeeder, OpenApiConfig, RequestIdFilter, StorageProperties, Neon processor
+│   ├── controller/      # Auth, User, Admin, AdminAuditLog, Analytics, Category, Product, ProductImage, Order, StockMovement, Health
 │   ├── dto/             # Validated request & response DTOs
-│   ├── entity/          # JPA entities & enums (User, Product, Category, Order, StockMovement, RefreshToken, AdminAuditLog)
+│   ├── entity/          # JPA entities & enums (User, Product, ProductImage, Category, Order, StockMovement, RefreshToken, RevokedAccessToken, AdminAuditLog)
 │   ├── exception/       # GlobalExceptionHandler & unified ErrorResponseDto
 │   ├── repository/      # Spring Data JPA repositories (@EntityGraph, @Lock, aggregate JPQL)
 │   ├── security/        # SecurityConfig, JwtTokenProvider, JwtAuthenticationFilter, AuthRateLimitFilter, RevokedAccessTokenService
-│   ├── service/         # Transactional business logic & OrderPdfService
+│   ├── service/         # Transactional business logic, ProductImageService, ProductImageStorageService & OrderPdfService
 │   ├── specification/   # Dynamic JPA Specifications (Product, StockMovement, AdminAuditLog)
-│   └── util/            # CsvExportUtil (batched & formula-safe), ExportResponseUtil
+│   └── util/            # CsvExportUtil, ExportResponseUtil, ImageValidationUtil
 ├── src/main/resources/db/migration/
 │   └── V1..V7__*.sql    # Flyway schema migrations (users, products, stock_movements, orders, refresh_tokens, admin_audit_logs, revoked_access_tokens, product_images)
 ├── src/test/java/       # 94 unit tests + Testcontainers PostgreSQL integration suites
 └── frontend/
     ├── src/app/         # Next.js 16 routes (/, /login, /register, /products, /categories, /orders, /stock-movements, /admin/users)
-    ├── src/components/  # AppShell role-aware navigation layout
+    ├── src/components/  # AppShell role-aware navigation & ProductThumbnail components
     ├── src/context/     # AuthContext session & cross-tab management
-    ├── src/lib/         # Fetch client with memory JWT, auto-refresh, and Blob file downloader
-    └── e2e/             # Playwright Chromium E2E test suite & stateful API fixture
+    ├── src/lib/         # Fetch client with memory JWT, auto-refresh, FormData uploads, and Blob file downloader
+    └── e2e/             # 6 Playwright Chromium E2E tests & stateful API fixture
 ```
 
 ---
@@ -205,7 +206,7 @@ Copy `.env.example` to `.env` (gitignored). Required secrets intentionally have 
 ### 2. Run Backend & Database
 
 ```bash
-# Start PostgreSQL 16 container
+# Start PostgreSQL 16 container (add `--profile s3` to also start local MinIO)
 docker compose up -d
 
 # Start Spring Boot API on http://localhost:8081 (Flyway runs V1-V7 automatically)
