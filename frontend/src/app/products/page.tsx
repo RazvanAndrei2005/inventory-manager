@@ -1,11 +1,22 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
-import { Download, PackagePlus, Pencil, Plus, Search, Trash2, X } from "lucide-react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { Download, ImagePlus, PackagePlus, Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { ProductThumbnail } from "@/components/ProductThumbnail";
 import { useAuth } from "@/context/AuthContext";
-import { ApiError, apiFetch, downloadFile, fetchAllPages } from "@/lib/api";
+import {
+  ApiError,
+  apiFetch,
+  deleteProductImage,
+  downloadFile,
+  fetchAllPages,
+  uploadProductImage,
+} from "@/lib/api";
 import type { Category, PageResponse, Product } from "@/types/api";
+
+const ALLOWED_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 
 export default function ProductsPage() {
   const { isAdmin, isManagerOrAdmin } = useAuth();
@@ -29,7 +40,12 @@ export default function ProductsPage() {
   const [formPrice, setFormPrice] = useState("");
   const [formStock, setFormStock] = useState("");
   const [formCategoryId, setFormCategoryId] = useState("");
+  const [formImageFile, setFormImageFile] = useState<File | null>(null);
+  const [formImagePreview, setFormImagePreview] = useState<string | null>(null);
+  const [removeExistingImage, setRemoveExistingImage] = useState(false);
+  const [modalError, setModalError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Restock modal state
   const [restockTarget, setRestockTarget] = useState<Product | null>(null);
@@ -89,7 +105,26 @@ export default function ProductsPage() {
       .catch(() => {});
   }, []);
 
+  const resetImageDraft = () => {
+    if (formImagePreview && formImagePreview.startsWith("blob:")) {
+      URL.revokeObjectURL(formImagePreview);
+    }
+    setFormImageFile(null);
+    setFormImagePreview(null);
+    setRemoveExistingImage(false);
+    setModalError(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
+  };
+
+  const closeModal = () => {
+    resetImageDraft();
+    setModalOpen(false);
+  };
+
   const openCreate = () => {
+    resetImageDraft();
     setEditing(null);
     setFormName("");
     setFormSku("");
@@ -100,6 +135,7 @@ export default function ProductsPage() {
   };
 
   const openEdit = (p: Product) => {
+    resetImageDraft();
     setEditing(p);
     setFormName(p.name);
     setFormSku(p.sku);
@@ -109,10 +145,33 @@ export default function ProductsPage() {
     setModalOpen(true);
   };
 
+  const handleImageFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
+      setModalError("Unsupported image format. Please choose a PNG, JPEG, WebP, or GIF file.");
+      e.target.value = "";
+      return;
+    }
+    if (file.size > MAX_IMAGE_BYTES) {
+      setModalError("Image file size must not exceed 5 MB.");
+      e.target.value = "";
+      return;
+    }
+    if (formImagePreview && formImagePreview.startsWith("blob:")) {
+      URL.revokeObjectURL(formImagePreview);
+    }
+    setFormImageFile(file);
+    setFormImagePreview(URL.createObjectURL(file));
+    setRemoveExistingImage(false);
+    setModalError(null);
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     setError(null);
+    setModalError(null);
     try {
       const body = JSON.stringify({
         name: formName,
@@ -121,15 +180,25 @@ export default function ProductsPage() {
         stockQuantity: Number(formStock),
         categoryId: Number(formCategoryId),
       });
-      if (editing) {
-        await apiFetch<Product>(`/api/products/${editing.id}`, { method: "PUT", body });
-      } else {
-        await apiFetch<Product>("/api/products", { method: "POST", body });
+      const savedProduct = editing
+        ? await apiFetch<Product>(`/api/products/${editing.id}`, { method: "PUT", body })
+        : await apiFetch<Product>("/api/products", { method: "POST", body });
+
+      // Track savedProduct in editing state so retrying a failed image upload updates rather than duplicates SKU
+      setEditing(savedProduct);
+
+      if (formImageFile) {
+        await uploadProductImage(savedProduct.id, formImageFile);
+      } else if (savedProduct.imageUrl && removeExistingImage) {
+        await deleteProductImage(savedProduct.id);
       }
-      setModalOpen(false);
+
+      closeModal();
       await loadProducts();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to save product");
+      const msg = err instanceof ApiError ? err.message : "Failed to save product";
+      setModalError(msg);
+      await loadProducts();
     } finally {
       setSaving(false);
     }
@@ -289,7 +358,12 @@ export default function ProductsPage() {
                 ) : (
                   products.content.map((p) => (
                     <tr key={p.id} className="hover:bg-slate-800/40">
-                      <td className="px-5 py-3.5 font-medium text-white">{p.name}</td>
+                      <td className="px-5 py-3.5 font-medium text-white">
+                        <div className="flex items-center gap-3">
+                          <ProductThumbnail src={p.imageUrl} alt={p.name} size="md" />
+                          <span>{p.name}</span>
+                        </div>
+                      </td>
                       <td className="px-5 py-3.5 font-mono text-xs text-slate-300">{p.sku}</td>
                       <td className="px-5 py-3.5 text-slate-300">{p.category?.name ?? "—"}</td>
                       <td className="px-5 py-3.5 text-right text-slate-200">${p.price.toFixed(2)}</td>
@@ -375,11 +449,69 @@ export default function ProductsPage() {
               <h2 className="text-lg font-bold text-white">
                 {editing ? "Edit Product" : "Create Product"}
               </h2>
-              <button onClick={() => setModalOpen(false)} className="text-slate-400 hover:text-white cursor-pointer">
+              <button onClick={closeModal} className="text-slate-400 hover:text-white cursor-pointer">
                 <X className="h-5 w-5" />
               </button>
             </div>
+            {modalError && (
+              <div className="mb-3 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+                {modalError}
+              </div>
+            )}
             <form onSubmit={handleSave} className="space-y-3.5">
+              <div>
+                <span className="block text-xs font-medium text-slate-300 mb-1.5">
+                  Product Image (Optional)
+                </span>
+                <div className="flex items-center gap-3.5 rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+                  <ProductThumbnail
+                    src={
+                      formImagePreview ??
+                      (!removeExistingImage ? (editing?.imageUrl ?? null) : null)
+                    }
+                    alt={formName || "Product preview"}
+                    size="lg"
+                  />
+                  <div className="flex-1 min-w-0 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-200 transition cursor-pointer">
+                        <ImagePlus className="h-3.5 w-3.5 text-indigo-400" />
+                        {formImagePreview || (!removeExistingImage && editing?.imageUrl)
+                          ? "Change Image"
+                          : "Upload Image"}
+                        <input
+                          ref={fileInputRef}
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,image/gif"
+                          onChange={handleImageFileSelect}
+                          aria-label="Product image file"
+                          className="sr-only"
+                        />
+                      </label>
+                      {(formImageFile || (!removeExistingImage && editing?.imageUrl)) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (formImageFile) {
+                              resetImageDraft();
+                            } else {
+                              setRemoveExistingImage(true);
+                            }
+                          }}
+                          className="rounded-lg border border-red-500/30 bg-red-500/10 hover:bg-red-500/20 px-2.5 py-1.5 text-xs font-medium text-red-300 transition cursor-pointer"
+                        >
+                          Remove Image
+                        </button>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-slate-400 truncate">
+                      {formImageFile
+                        ? `${formImageFile.name} (${(formImageFile.size / 1024).toFixed(1)} KB)`
+                        : "PNG, JPEG, WebP, or GIF up to 5 MB"}
+                    </p>
+                  </div>
+                </div>
+              </div>
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1">Name</label>
                 <input
@@ -442,7 +574,7 @@ export default function ProductsPage() {
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setModalOpen(false)}
+                  onClick={closeModal}
                   className="px-4 py-2 rounded-lg text-sm bg-slate-800 text-slate-200 hover:bg-slate-700 cursor-pointer"
                 >
                   Cancel

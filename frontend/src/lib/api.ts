@@ -1,4 +1,4 @@
-import type { ApiErrorResponse, JwtResponse, PageResponse } from "@/types/api";
+import type { ApiErrorResponse, JwtResponse, PageResponse, Product } from "@/types/api";
 
 export const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/+$/, "") ||
@@ -192,8 +192,9 @@ export interface ApiFetchOptions extends RequestInit {
 async function fetchWithAuth(path: string, options: ApiFetchOptions = {}): Promise<Response> {
   const { skipAuth = false, skipRefresh = false, headers: customHeaders, ...rest } = options;
 
+  const isFormData = typeof FormData !== "undefined" && rest.body instanceof FormData;
   const buildHeaders = (token: string | null): HeadersInit => ({
-    ...(rest.body ? { "Content-Type": "application/json" } : {}),
+    ...(rest.body && !isFormData ? { "Content-Type": "application/json" } : {}),
     ...(token && !skipAuth ? { Authorization: `Bearer ${token}` } : {}),
     ...(customHeaders as Record<string, string>),
   });
@@ -278,4 +279,32 @@ export async function downloadFile(path: string, fallbackFilename: string): Prom
   link.click();
   link.remove();
   window.setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+}
+
+export function resolveImageUrl(imageUrl?: string | null): string | null {
+  if (!imageUrl) return null;
+  if (
+    imageUrl.startsWith("http://") ||
+    imageUrl.startsWith("https://") ||
+    imageUrl.startsWith("data:") ||
+    imageUrl.startsWith("blob:")
+  ) {
+    return imageUrl;
+  }
+  return `${API_BASE_URL}${imageUrl.startsWith("/") ? "" : "/"}${imageUrl}`;
+}
+
+export async function uploadProductImage(productId: number, file: File): Promise<Product> {
+  const formData = new FormData();
+  formData.append("file", file);
+  return apiFetch<Product>(`/api/products/${productId}/image`, {
+    method: "POST",
+    body: formData,
+  });
+}
+
+export async function deleteProductImage(productId: number): Promise<Product> {
+  return apiFetch<Product>(`/api/products/${productId}/image`, {
+    method: "DELETE",
+  });
 }

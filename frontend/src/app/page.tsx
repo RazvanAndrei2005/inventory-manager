@@ -14,6 +14,7 @@ import {
   TrendingUp,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { ProductThumbnail } from "@/components/ProductThumbnail";
 import { useAuth } from "@/context/AuthContext";
 import { apiFetch } from "@/lib/api";
 import type {
@@ -591,7 +592,12 @@ export default function DashboardPage() {
                   <tbody className="divide-y divide-slate-800">
                     {lowStock.map((p) => (
                       <tr key={p.id} className="hover:bg-slate-800/40">
-                        <td className="px-5 py-3 font-medium text-white">{p.name}</td>
+                        <td className="px-5 py-3 font-medium text-white">
+                          <div className="flex items-center gap-2.5">
+                            <ProductThumbnail src={p.imageUrl} alt={p.name} size="sm" />
+                            <span>{p.name}</span>
+                          </div>
+                        </td>
                         <td className="px-5 py-3 font-mono text-xs text-slate-300">{p.sku}</td>
                         <td className="px-5 py-3 text-slate-300">{p.category?.name ?? "—"}</td>
                         <td className="px-5 py-3 text-right">

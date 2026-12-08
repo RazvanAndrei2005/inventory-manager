@@ -66,6 +66,7 @@ export interface Product {
   price: number;
   stockQuantity: number;
   category: Category | null;
+  imageUrl?: string | null;
 }
 
 export interface StockMovement {
@@ -90,6 +91,7 @@ export interface OrderItem {
   quantity: number;
   unitPrice: number;
   lineTotal: number;
+  productImageUrl?: string | null;
 }
 
 export interface Order {

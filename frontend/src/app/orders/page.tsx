@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Ban, CheckCircle2, Download, FileText, Plus, Trash2, X } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { ProductThumbnail } from "@/components/ProductThumbnail";
 import { useAuth } from "@/context/AuthContext";
 import { ApiError, apiFetch, downloadFile, fetchAllPages } from "@/lib/api";
 import type { Order, OrderStatus, PageResponse, Product } from "@/types/api";
@@ -340,7 +341,16 @@ export default function OrdersPage() {
                       <tbody className="divide-y divide-slate-800/70">
                         {order.items.map((item) => (
                           <tr key={item.id}>
-                            <td className="py-2 text-slate-200 font-medium">{item.productName}</td>
+                            <td className="py-2 text-slate-200 font-medium">
+                              <div className="flex items-center gap-2.5">
+                                <ProductThumbnail
+                                  src={item.productImageUrl}
+                                  alt={item.productName}
+                                  size="sm"
+                                />
+                                <span>{item.productName}</span>
+                              </div>
+                            </td>
                             <td className="py-2 font-mono text-slate-400">{item.productSku}</td>
                             <td className="py-2 text-right text-slate-200">{item.quantity}</td>
                             <td className="py-2 text-right text-slate-300">${item.unitPrice.toFixed(2)}</td>
