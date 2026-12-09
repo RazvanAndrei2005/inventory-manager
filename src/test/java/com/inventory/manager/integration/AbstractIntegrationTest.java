@@ -2,8 +2,11 @@ package com.inventory.manager.integration;
 
 import com.inventory.manager.dto.LoginRequestDto;
 import com.inventory.manager.dto.RegisterRequestDto;
+import com.inventory.manager.entity.LowStockAlertSettings;
 import com.inventory.manager.repository.AdminAuditLogRepository;
 import com.inventory.manager.repository.CategoryRepository;
+import com.inventory.manager.repository.LowStockAlertRepository;
+import com.inventory.manager.repository.LowStockAlertSettingsRepository;
 import com.inventory.manager.repository.OrderRepository;
 import com.inventory.manager.repository.ProductImageRepository;
 import com.inventory.manager.repository.ProductRepository;
@@ -70,11 +73,25 @@ public abstract class AbstractIntegrationTest {
     protected AdminAuditLogRepository adminAuditLogRepository;
 
     @Autowired
+    protected LowStockAlertRepository lowStockAlertRepository;
+
+    @Autowired
+    protected LowStockAlertSettingsRepository lowStockAlertSettingsRepository;
+
+    @Autowired
     protected RevokedAccessTokenService revokedAccessTokenService;
 
     @BeforeEach
     void cleanDatabase() {
         revokedAccessTokenService.clearAll();
+        lowStockAlertRepository.deleteAll();
+        lowStockAlertSettingsRepository.save(new LowStockAlertSettings(
+                LowStockAlertSettings.SINGLETON_ID,
+                true,
+                LowStockAlertSettings.DEFAULT_THRESHOLD,
+                null,
+                java.time.Instant.now()
+        ));
         adminAuditLogRepository.deleteAll();
         refreshTokenRepository.deleteAll();
         orderRepository.deleteAll();
