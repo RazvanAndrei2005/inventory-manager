@@ -139,3 +139,29 @@ export interface AnalyticsSummary {
   ordersByStatus: OrderStatusCount[];
   topProducts: TopProduct[];
 }
+
+export type AlertDeliveryStatus = "LOGGED" | "SENT" | "FAILED";
+
+export interface LowStockAlert {
+  id: number;
+  productId: number | null;
+  productName: string;
+  productSku: string;
+  previousQuantity: number;
+  currentQuantity: number;
+  threshold: number;
+  triggerType: string;
+  reason: string | null;
+  deliveryStatus: AlertDeliveryStatus;
+  httpStatus: number | null;
+  errorMessage: string | null;
+  createdAt: string;
+}
+
+export interface LowStockAlertSettings {
+  enabled: boolean;
+  threshold: number;
+  webhookUrl: string | null;
+  webhookConfigured: boolean;
+  updatedAt: string;
+}

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   Activity,
+  Bell,
   Box,
   FolderTree,
   LayoutDashboard,
@@ -29,6 +30,7 @@ const NAV_ITEMS: NavItem[] = [
   { href: "/categories", label: "Categories", icon: FolderTree },
   { href: "/orders", label: "Orders", icon: ShoppingCart },
   { href: "/stock-movements", label: "Stock Movements", icon: Activity, requiresManager: true },
+  { href: "/alerts", label: "Alerts", icon: Bell, requiresManager: true },
   { href: "/admin/users", label: "Users", icon: Users, requiresAdmin: true },
 ];
 

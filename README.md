@@ -11,7 +11,7 @@
 
 A full-stack inventory, order fulfillment, and operations platform built with **Spring Boot 4 (Java 25)**, **Next.js 16 (React 19, TypeScript, Tailwind CSS)**, and **PostgreSQL 16 (Flyway)**.
 
-Designed with production-grade security and data integrity: **rotating SHA-256 refresh tokens with reuse detection**, **in-memory JWT access tokens with immediate logout revocation**, **role-based access control (`ADMIN`, `MANAGER`, `USER`)**, **`@Version` optimistic locking**, **pluggable S3/Cloudflare R2 + PostgreSQL product image uploads**, **stock & admin audit trails**, **interactive analytics charts**, **RFC-4180 CSV & OpenPDF invoice/packing-slip exports**, **Testcontainers + Playwright E2E suites**, and **`X-Request-Id` MDC observability**.
+Designed with production-grade security and data integrity: **rotating SHA-256 refresh tokens with reuse detection**, **in-memory JWT access tokens with immediate logout revocation**, **role-based access control (`ADMIN`, `MANAGER`, `USER`)**, **`@Version` optimistic locking**, **event-driven `AFTER_COMMIT` low-stock webhook alerts**, **pluggable S3/Cloudflare R2 + PostgreSQL product image uploads**, **stock & admin audit trails**, **interactive analytics charts**, **RFC-4180 CSV & OpenPDF invoice/packing-slip exports**, **Testcontainers + Playwright E2E suites**, and **`X-Request-Id` MDC observability**.
 
 ---
 
@@ -22,7 +22,7 @@ Designed with production-grade security and data integrity: **rotating SHA-256 r
 | **Web Application (Frontend)** | Vercel (Next.js 16) | [https://inventorymanager-livid.vercel.app](https://inventorymanager-livid.vercel.app) |
 | **REST API (Backend)** | Render (Docker, JRE 25) | [https://inventory-manager-cyfw.onrender.com](https://inventory-manager-cyfw.onrender.com) |
 | **Liveness Probe** | Spring Boot / Actuator | [`GET /api/health`](https://inventory-manager-cyfw.onrender.com/api/health) · [`GET /actuator/health`](https://inventory-manager-cyfw.onrender.com/actuator/health) |
-| **Database** | Neon Serverless PostgreSQL 16 | Pooled JDBC runtime + Unpooled Flyway (`V1`–`V7`) |
+| **Database** | Neon Serverless PostgreSQL 16 | Pooled JDBC runtime + Unpooled Flyway (`V1`–`V8`) |
 
 > **Uptime Note:** A scheduled keep-alive check pings `/api/health` every 10 minutes to keep the Render container warm. After a fresh deployment or container restart, startup may still take **30–60 seconds** while the JVM and Flyway initialize.
 
@@ -53,7 +53,7 @@ flowchart LR
 
     subgraph DataLayer["Data & Schema (Neon)"]
         NeonPool[("Neon PostgreSQL 16 (Pooled JDBC)")]
-        Flyway["Flyway Migrations (V1-V7 Unpooled)"]
+        Flyway["Flyway Migrations (V1-V8 Unpooled)"]
     end
 
     Browser -->|"HTTPS + Bearer JWT"| ReqId
@@ -116,7 +116,7 @@ Role management, instant account disablement (revoking active refresh tokens), s
 | Layer | Technologies |
 | --- | --- |
 | **Backend** | Java 25, Spring Boot 4.1.1, Spring Security, Spring Data JPA / Hibernate, Bean Validation, Spring Boot Actuator, AWS SDK v2 S3, OpenPDF 2.0.3, JJWT 0.12.6, SpringDoc OpenAPI 3 |
-| **Database** | PostgreSQL 16 (Neon in production, Docker Compose locally), Flyway (`V1`–`V7`), `ddl-auto=validate` |
+| **Database** | PostgreSQL 16 (Neon in production, Docker Compose locally), Flyway (`V1`–`V8`), `ddl-auto=validate` |
 | **Frontend** | Next.js 16.4 (App Router, Turbopack), React 19, TypeScript 5, Tailwind CSS 4, Lucide Icons |
 | **Testing** | JUnit 5, Mockito, AssertJ, MockMvc, Testcontainers (PostgreSQL 16), Playwright (Chromium E2E), ESLint |
 | **DevOps & CI** | Multi-stage Alpine JRE 25 `Dockerfile` (non-root user, `MaxRAMPercentage=75%`), GitHub Actions CI (Backend + Frontend/E2E) |
@@ -136,6 +136,9 @@ Role management, instant account disablement (revoking active refresh tokens), s
   * Bounded, atomic per-IP sliding window rate limiter (`AuthRateLimitFilter`) with oldest-window eviction under saturation on `/api/auth/*`.
   * Explicit HTTP security headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`) enforced on both Spring Boot API and Next.js edge responses.
   * Escaped SQL `LIKE` wildcards (`%`, `_`, `\`) in dynamic JPA Specifications, BCrypt 72-char password bounds, and OWASP spreadsheet formula-injection neutralization (`=`, `+`, `-`, `@`, `\t`, `\r`) in CSV exports.
+* **Event-Driven Low-Stock Alerts & Webhooks**:
+  * Stock deductions crossing the configured threshold publish `LowStockDetectedEvent`, handled asynchronously (`@Async` + `@TransactionalEventListener(phase = AFTER_COMMIT)`) so rolled-back orders never trigger phantom alerts.
+  * Records delivery history in `low_stock_alerts` (`LOGGED`, `SENT`, `FAILED`) and optionally delivers JSON notifications to Slack, Discord, or custom HTTP webhooks with SSRF host validation.
 * **Pluggable Product Media Storage**:
   * Supports **S3-compatible object storage** (Cloudflare R2, AWS S3, MinIO) via AWS SDK v2 with an automatic **zero-config PostgreSQL fallback** (`product_images` binary table isolated from `products` queries) when S3 credentials are omitted.
   * Enforces **magic-byte signature inspection** (`PNG`, `JPEG`, `WebP`, `GIF` — rejecting `SVG` XSS payloads), **header-level dimension bomb protection** (`≤ 4096×4096`), automatic proportional downscaling (`≤ 800px`), and immutable `ETag` / `304 Not Modified` HTTP caching.
@@ -154,24 +157,25 @@ Role management, instant account disablement (revoking active refresh tokens), s
 inventory-manager/
 ├── src/main/java/com/inventory/manager/
 │   ├── config/          # CorsConfig, DataSeeder, OpenApiConfig, RequestIdFilter, StorageProperties, Neon processor
-│   ├── controller/      # Auth, User, Admin, AdminAuditLog, Analytics, Category, Product, ProductImage, Order, StockMovement, Health
+│   ├── controller/      # Auth, User, Admin, AdminAuditLog, Analytics, Alerts, Category, Product, ProductImage, Order, StockMovement, Health
 │   ├── dto/             # Validated request & response DTOs
-│   ├── entity/          # JPA entities & enums (User, Product, ProductImage, Category, Order, StockMovement, RefreshToken, RevokedAccessToken, AdminAuditLog)
+│   ├── entity/          # JPA entities & enums (User, Product, ProductImage, Category, Order, StockMovement, RefreshToken, RevokedAccessToken, AdminAuditLog, LowStockAlert)
+│   ├── event/           # Spring application events (LowStockDetectedEvent)
 │   ├── exception/       # GlobalExceptionHandler & unified ErrorResponseDto
 │   ├── repository/      # Spring Data JPA repositories (@EntityGraph, @Lock, aggregate JPQL)
 │   ├── security/        # SecurityConfig, JwtTokenProvider, JwtAuthenticationFilter, AuthRateLimitFilter, RevokedAccessTokenService
-│   ├── service/         # Transactional business logic, ProductImageService, ProductImageStorageService & OrderPdfService
+│   ├── service/         # Transactional business logic, LowStockAlertService/Listener, ProductImageService/Storage & OrderPdfService
 │   ├── specification/   # Dynamic JPA Specifications (Product, StockMovement, AdminAuditLog)
 │   └── util/            # CsvExportUtil, ExportResponseUtil, ImageValidationUtil
 ├── src/main/resources/db/migration/
-│   └── V1..V7__*.sql    # Flyway schema migrations (users, products, stock_movements, orders, refresh_tokens, admin_audit_logs, revoked_access_tokens, product_images)
-├── src/test/java/       # 94 unit tests + Testcontainers PostgreSQL integration suites
+│   └── V1..V8__*.sql    # Flyway schema migrations (users, products, stock_movements, orders, refresh_tokens, admin_audit_logs, revoked_access_tokens, product_images, low_stock_alerts)
+├── src/test/java/       # 99 unit tests + Testcontainers PostgreSQL integration suites
 └── frontend/
-    ├── src/app/         # Next.js 16 routes (/, /login, /register, /products, /categories, /orders, /stock-movements, /admin/users)
+    ├── src/app/         # Next.js 16 routes (/, /login, /register, /products, /categories, /orders, /stock-movements, /alerts, /admin/users)
     ├── src/components/  # AppShell role-aware navigation & ProductThumbnail components
     ├── src/context/     # AuthContext session & cross-tab management
     ├── src/lib/         # Fetch client with memory JWT, auto-refresh, FormData uploads, and Blob file downloader
-    └── e2e/             # 6 Playwright Chromium E2E tests & stateful API fixture
+    └── e2e/             # 7 Playwright Chromium E2E tests & stateful API fixture
 ```
 
 ---
@@ -202,6 +206,7 @@ Copy `.env.example` to `.env` (gitignored). Required secrets intentionally have 
 | `STORAGE_MODE` | *(Optional)* Image backend (`auto`, `s3`, `database`) | `auto` |
 | `S3_BUCKET` / `S3_ACCESS_KEY` / `S3_SECRET_KEY` | *(Optional)* S3 / Cloudflare R2 / MinIO credentials | Omit for automatic PostgreSQL fallback |
 | `S3_ENDPOINT` / `S3_REGION` / `S3_PUBLIC_BASE_URL` | *(Optional)* Custom S3 endpoint, region & CDN base URL | `auto` |
+| `ALERT_WEBHOOK_URL` | *(Optional)* Default Slack / Discord / HTTP webhook URL for low-stock alerts | Configurable in `/alerts` UI |
 
 ### 2. Run Backend & Database
 
@@ -209,7 +214,7 @@ Copy `.env.example` to `.env` (gitignored). Required secrets intentionally have 
 # Start PostgreSQL 16 container (add `--profile s3` to also start local MinIO)
 docker compose up -d
 
-# Start Spring Boot API on http://localhost:8081 (Flyway runs V1-V7 automatically)
+# Start Spring Boot API on http://localhost:8081 (Flyway runs V1-V8 automatically)
 ./mvnw spring-boot:run
 ```
 
@@ -295,6 +300,9 @@ npm run test:e2e
 | `PATCH` | `/api/orders/{id}/status` | `ADMIN`, `MANAGER` | Advance order workflow status |
 | `POST` | `/api/orders/{id}/cancel` | Owner / Privileged | Cancel `PENDING`/`CONFIRMED` order and restore stock |
 | `GET` | `/api/analytics/summary` | Authenticated | KPIs, timezone-aware daily revenue series (`days=1..90`, `tz`), status breakdown & top products |
+| `GET` | `/api/alerts` | `ADMIN`, `MANAGER` | Paginated low-stock alert delivery history (`LOGGED`, `SENT`, `FAILED`) |
+| `GET` / `PUT` | `/api/alerts/settings` | `ADMIN` (`GET`: `MANAGER`) | View or update alert threshold, enabled flag & webhook URL |
+| `POST` | `/api/alerts/test` | `ADMIN`, `MANAGER` | Trigger a manual test webhook & log entry |
 
 ### Observability (`/api/health`, `/actuator`)
 

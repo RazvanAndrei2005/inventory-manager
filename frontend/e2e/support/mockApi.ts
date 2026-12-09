@@ -3,6 +3,8 @@ import type {
   AdminAuditLog,
   AnalyticsSummary,
   Category,
+  LowStockAlert,
+  LowStockAlertSettings,
   Order,
   OrderStatus,
   Product,
@@ -97,11 +99,20 @@ export async function setupApi(page: Page): Promise<void> {
   const orders: Order[] = [];
   const stockMovements: StockMovement[] = [];
   const auditLogs: AdminAuditLog[] = [];
+  const lowStockAlerts: LowStockAlert[] = [];
+  const alertSettings: LowStockAlertSettings = {
+    enabled: true,
+    threshold: 5,
+    webhookUrl: null,
+    webhookConfigured: false,
+    updatedAt: new Date().toISOString(),
+  };
   const productImages = new Map<number, { contentType: string; data: Buffer }>();
   let nextProductId = 3;
   let nextOrderId = 101;
   let nextItemId = 1;
   let nextAuditId = 1;
+  let nextAlertId = 1;
 
   const tokenToUsername = new Map<string, string>();
 
@@ -333,7 +344,25 @@ export async function setupApi(page: Page): Promise<void> {
             throw new Error(`Product ${reqItem.productId} not found`);
           }
           const qty = Number(reqItem.quantity);
+          const previousQty = product.stockQuantity;
           product.stockQuantity -= qty;
+          if (alertSettings.enabled && previousQty > alertSettings.threshold && product.stockQuantity <= alertSettings.threshold) {
+            lowStockAlerts.unshift({
+              id: nextAlertId++,
+              productId: product.id,
+              productName: product.name,
+              productSku: product.sku,
+              previousQuantity: previousQty,
+              currentQuantity: product.stockQuantity,
+              threshold: alertSettings.threshold,
+              triggerType: "SALE",
+              reason: `Order #${nextOrderId}`,
+              deliveryStatus: alertSettings.webhookConfigured ? "SENT" : "LOGGED",
+              httpStatus: alertSettings.webhookConfigured ? 200 : null,
+              errorMessage: null,
+              createdAt: now,
+            });
+          }
           return {
             id: nextItemId++,
             productId: product.id,
@@ -436,6 +465,44 @@ export async function setupApi(page: Page): Promise<void> {
         const actionQ = url.searchParams.get("action") || "";
         const filtered = auditLogs.filter((l) => (actionQ ? l.action === actionQ : true));
         return json(route, paginate(filtered, url));
+      }
+
+      if (path === "/api/alerts" && method === "GET") {
+        return json(route, paginate(lowStockAlerts, url));
+      }
+
+      if (path === "/api/alerts/settings" && method === "GET") {
+        return json(route, alertSettings);
+      }
+
+      if (path === "/api/alerts/settings" && method === "PUT") {
+        const body = request.postDataJSON() as { enabled: boolean; threshold: number; webhookUrl?: string | null };
+        alertSettings.enabled = body.enabled;
+        alertSettings.threshold = Number(body.threshold);
+        alertSettings.webhookUrl = body.webhookUrl ?? null;
+        alertSettings.webhookConfigured = Boolean(alertSettings.webhookUrl);
+        alertSettings.updatedAt = new Date().toISOString();
+        return json(route, alertSettings);
+      }
+
+      if (path === "/api/alerts/test" && method === "POST") {
+        const created: LowStockAlert = {
+          id: nextAlertId++,
+          productId: null,
+          productName: "Test Product",
+          productSku: "SKU-ALERT-TEST",
+          previousQuantity: alertSettings.threshold + 3,
+          currentQuantity: alertSettings.threshold,
+          threshold: alertSettings.threshold,
+          triggerType: "TEST",
+          reason: "Manual test alert",
+          deliveryStatus: alertSettings.webhookConfigured ? "SENT" : "LOGGED",
+          httpStatus: alertSettings.webhookConfigured ? 200 : null,
+          errorMessage: null,
+          createdAt: new Date().toISOString(),
+        };
+        lowStockAlerts.unshift(created);
+        return json(route, created);
       }
 
       if (path === "/api/analytics/summary" && method === "GET") {

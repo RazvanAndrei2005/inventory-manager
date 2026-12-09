@@ -255,4 +255,34 @@ test.describe("Inventory Manager E2E Flows", () => {
 
     await expect(updatedRow.locator("img")).toHaveCount(0);
   });
+
+  test("low-stock alerts: records alert when order crosses threshold and sends test alert from /alerts", async ({
+    page,
+  }) => {
+    await signInAsAdmin(page);
+
+    // Order 6 Mechanical Keyboards (10 -> 4, crossing default threshold 5)
+    await page.getByRole("navigation").getByRole("link", { name: "Orders", exact: true }).click();
+    await expect(page).toHaveURL("/orders");
+    await page.getByRole("button", { name: "Place Order" }).click();
+    const orderModal = page.locator("div.fixed").filter({ hasText: "Place New Order" });
+    await orderModal.locator("select").selectOption({ index: 1 });
+    await orderModal.locator('input[type="number"]').fill("6");
+    await orderModal.getByRole("button", { name: "Submit Order" }).click();
+    await expect(orderModal).toBeHidden();
+
+    // Verify alert appears on /alerts
+    await page.getByRole("navigation").getByRole("link", { name: "Alerts", exact: true }).click();
+    await expect(page).toHaveURL("/alerts");
+    await expect(page.getByRole("heading", { name: "Low-Stock Alerts & Webhooks" })).toBeVisible();
+
+    const saleAlertRow = page.locator("tbody tr", { hasText: "SKU-KB-001" }).filter({ visible: true });
+    await expect(saleAlertRow).toContainText("SALE");
+    await expect(saleAlertRow).toContainText("LOGGED");
+
+    // Trigger test alert
+    await page.getByRole("button", { name: "Send Test Alert" }).click();
+    await expect(page.getByText(/Test alert logged locally/)).toBeVisible();
+    await expect(page.locator("tbody tr", { hasText: "SKU-ALERT-TEST" }).filter({ visible: true })).toBeVisible();
+  });
 });
