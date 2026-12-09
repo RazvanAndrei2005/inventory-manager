@@ -105,6 +105,10 @@ export async function setupApi(page: Page): Promise<void> {
     threshold: 5,
     webhookUrl: null,
     webhookConfigured: false,
+    emailEnabled: true,
+    emailScope: "ALL_USERS",
+    emailProviderConfigured: false,
+    activeRecipientCount: accounts.filter((a) => a.user.enabled).length,
     updatedAt: new Date().toISOString(),
   };
   const productImages = new Map<number, { contentType: string; data: Buffer }>();
@@ -360,6 +364,9 @@ export async function setupApi(page: Page): Promise<void> {
               deliveryStatus: alertSettings.webhookConfigured ? "SENT" : "LOGGED",
               httpStatus: alertSettings.webhookConfigured ? 200 : null,
               errorMessage: null,
+              emailStatus: alertSettings.emailEnabled && alertSettings.emailProviderConfigured ? "SENT" : "SKIPPED",
+              emailRecipientCount: alertSettings.emailEnabled && alertSettings.emailProviderConfigured ? alertSettings.activeRecipientCount ?? 0 : 0,
+              emailErrorMessage: null,
               createdAt: now,
             });
           }
@@ -476,11 +483,30 @@ export async function setupApi(page: Page): Promise<void> {
       }
 
       if (path === "/api/alerts/settings" && method === "PUT") {
-        const body = request.postDataJSON() as { enabled: boolean; threshold: number; webhookUrl?: string | null };
+        const body = request.postDataJSON() as {
+          enabled: boolean;
+          threshold: number;
+          webhookUrl?: string | null;
+          emailEnabled?: boolean;
+          emailScope?: "ALL_USERS" | "STAFF";
+        };
         alertSettings.enabled = body.enabled;
         alertSettings.threshold = Number(body.threshold);
         alertSettings.webhookUrl = body.webhookUrl ?? null;
         alertSettings.webhookConfigured = Boolean(alertSettings.webhookUrl);
+        if (typeof body.emailEnabled === "boolean") {
+          alertSettings.emailEnabled = body.emailEnabled;
+        }
+        if (body.emailScope) {
+          alertSettings.emailScope = body.emailScope;
+        }
+        alertSettings.activeRecipientCount = accounts.filter(
+          (a) =>
+            a.user.enabled &&
+            (alertSettings.emailScope === "ALL_USERS" ||
+              a.user.role === "ROLE_ADMIN" ||
+              a.user.role === "ROLE_MANAGER")
+        ).length;
         alertSettings.updatedAt = new Date().toISOString();
         return json(route, alertSettings);
       }
@@ -499,6 +525,9 @@ export async function setupApi(page: Page): Promise<void> {
           deliveryStatus: alertSettings.webhookConfigured ? "SENT" : "LOGGED",
           httpStatus: alertSettings.webhookConfigured ? 200 : null,
           errorMessage: null,
+          emailStatus: alertSettings.emailEnabled && alertSettings.emailProviderConfigured ? "SENT" : "SKIPPED",
+          emailRecipientCount: alertSettings.emailEnabled && alertSettings.emailProviderConfigured ? alertSettings.activeRecipientCount ?? 0 : 0,
+          emailErrorMessage: null,
           createdAt: new Date().toISOString(),
         };
         lowStockAlerts.unshift(created);

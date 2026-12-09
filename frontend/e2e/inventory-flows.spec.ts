@@ -282,7 +282,15 @@ test.describe("Inventory Manager E2E Flows", () => {
 
     // Trigger test alert
     await page.getByRole("button", { name: "Send Test Alert" }).click();
-    await expect(page.getByText(/Test alert logged locally/)).toBeVisible();
-    await expect(page.locator("tbody tr", { hasText: "SKU-ALERT-TEST" }).filter({ visible: true })).toBeVisible();
+    await expect(page.getByText(/Test alert recorded/)).toBeVisible();
+    const testRow = page.locator("tbody tr", { hasText: "SKU-ALERT-TEST" }).filter({ visible: true });
+    await expect(testRow).toBeVisible();
+    await expect(testRow).toContainText("SKIPPED");
+
+    // Update email recipient scope to Staff Only
+    await page.getByLabel("Email Recipients").selectOption("STAFF");
+    await page.getByRole("button", { name: "Save Settings" }).click();
+    await expect(page.getByText("Low-stock alert settings saved.")).toBeVisible();
+    await expect(page.getByText(/2 recipients/)).toBeVisible();
   });
 });

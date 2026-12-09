@@ -7,6 +7,8 @@ import { useAuth } from "@/context/AuthContext";
 import { ApiError, apiFetch } from "@/lib/api";
 import type {
   AlertDeliveryStatus,
+  EmailDeliveryStatus,
+  EmailRecipientScope,
   LowStockAlert,
   LowStockAlertSettings,
   PageResponse,
@@ -18,6 +20,12 @@ const STATUS_STYLES: Record<AlertDeliveryStatus, string> = {
   FAILED: "bg-red-500/20 text-red-300 border-red-500/30",
 };
 
+const EMAIL_STATUS_STYLES: Record<EmailDeliveryStatus, string> = {
+  SENT: "bg-emerald-500/20 text-emerald-300 border-emerald-500/30",
+  SKIPPED: "bg-slate-800 text-slate-300 border-slate-700",
+  FAILED: "bg-red-500/20 text-red-300 border-red-500/30",
+};
+
 export default function AlertsPage() {
   const { isAdmin, isManagerOrAdmin } = useAuth();
   const [alerts, setAlerts] = useState<PageResponse<LowStockAlert> | null>(null);
@@ -26,6 +34,10 @@ export default function AlertsPage() {
   const [threshold, setThreshold] = useState("5");
   const [webhookUrl, setWebhookUrl] = useState("");
   const [webhookConfigured, setWebhookConfigured] = useState(false);
+  const [emailEnabled, setEmailEnabled] = useState(true);
+  const [emailScope, setEmailScope] = useState<EmailRecipientScope>("ALL_USERS");
+  const [emailProviderConfigured, setEmailProviderConfigured] = useState(false);
+  const [activeRecipientCount, setActiveRecipientCount] = useState(0);
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -55,6 +67,10 @@ export default function AlertsPage() {
       setThreshold(String(res.threshold));
       setWebhookUrl(res.webhookUrl ?? "");
       setWebhookConfigured(res.webhookConfigured);
+      setEmailEnabled(res.emailEnabled ?? true);
+      setEmailScope(res.emailScope ?? "ALL_USERS");
+      setEmailProviderConfigured(res.emailProviderConfigured ?? false);
+      setActiveRecipientCount(res.activeRecipientCount ?? 0);
     } catch {
       // keep defaults on transient error
     }
@@ -85,12 +101,18 @@ export default function AlertsPage() {
           enabled,
           threshold: Number(threshold),
           webhookUrl: webhookUrl.trim() || null,
+          emailEnabled,
+          emailScope,
         }),
       });
       setEnabled(res.enabled);
       setThreshold(String(res.threshold));
       setWebhookUrl(res.webhookUrl ?? "");
       setWebhookConfigured(res.webhookConfigured);
+      setEmailEnabled(res.emailEnabled ?? true);
+      setEmailScope(res.emailScope ?? "ALL_USERS");
+      setEmailProviderConfigured(res.emailProviderConfigured ?? false);
+      setActiveRecipientCount(res.activeRecipientCount ?? 0);
       setNotice("Low-stock alert settings saved.");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to save alert settings");
@@ -105,13 +127,19 @@ export default function AlertsPage() {
     setNotice(null);
     try {
       const created = await apiFetch<LowStockAlert>("/api/alerts/test", { method: "POST" });
-      setNotice(
+      const webhookMsg =
         created.deliveryStatus === "SENT"
-          ? `Test webhook delivered (HTTP ${created.httpStatus ?? 200}).`
+          ? `Webhook delivered (HTTP ${created.httpStatus ?? 200})`
           : created.deliveryStatus === "FAILED"
-            ? `Test alert logged but webhook failed: ${created.errorMessage ?? "unknown error"}`
-            : "Test alert logged locally (no webhook URL configured)."
-      );
+            ? `Webhook failed: ${created.errorMessage ?? "unknown error"}`
+            : "Webhook logged locally";
+      const emailMsg =
+        created.emailStatus === "SENT"
+          ? `Email sent to ${created.emailRecipientCount ?? 0} account(s)`
+          : created.emailStatus === "FAILED"
+            ? `Email failed: ${created.emailErrorMessage ?? "unknown error"}`
+            : "Email skipped (configure RESEND_API_KEY or SMTP_HOST on Render)";
+      setNotice(`Test alert recorded — ${webhookMsg} · ${emailMsg}.`);
       setPage(0);
       await loadAlerts();
     } catch (err) {
@@ -185,15 +213,28 @@ export default function AlertsPage() {
                   {!isAdmin && "(Admin role required to edit settings.)"}
                 </p>
               </div>
-              <span
-                className={`text-xs font-semibold px-2.5 py-1 rounded-full border ${
-                  webhookConfigured
-                    ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/30"
-                    : "bg-slate-800 text-slate-300 border-slate-700"
-                }`}
-              >
-                {webhookConfigured ? "Webhook Configured" : "Local Log Only"}
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className={`text-xs font-semibold px-2.5 py-1 rounded-full border ${
+                    webhookConfigured
+                      ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/30"
+                      : "bg-slate-800 text-slate-300 border-slate-700"
+                  }`}
+                >
+                  {webhookConfigured ? "Webhook Configured" : "Webhook: Log Only"}
+                </span>
+                <span
+                  className={`text-xs font-semibold px-2.5 py-1 rounded-full border ${
+                    emailProviderConfigured
+                      ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/30"
+                      : "bg-amber-500/20 text-amber-300 border-amber-500/30"
+                  }`}
+                >
+                  {emailProviderConfigured
+                    ? `Email Ready (${activeRecipientCount} ${activeRecipientCount === 1 ? "account" : "accounts"})`
+                    : `Mail Key Not Set (${activeRecipientCount} ${activeRecipientCount === 1 ? "recipient" : "recipients"})`}
+                </span>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
@@ -253,6 +294,42 @@ export default function AlertsPage() {
                 )}
               </div>
             </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-4 pt-2 border-t border-slate-800/80 items-end">
+              <div className="md:col-span-4">
+                <label className="flex items-center gap-2.5 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={emailEnabled}
+                    disabled={!isAdmin}
+                    onChange={(e) => setEmailEnabled(e.target.checked)}
+                    className="h-4 w-4 accent-indigo-600"
+                  />
+                  <span>Send Email to Account Emails</span>
+                </label>
+              </div>
+
+              <div className="md:col-span-4">
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Email Recipients
+                </label>
+                <select
+                  aria-label="Email Recipients"
+                  disabled={!isAdmin || !emailEnabled}
+                  value={emailScope}
+                  onChange={(e) => setEmailScope(e.target.value as EmailRecipientScope)}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white disabled:opacity-60"
+                >
+                  <option value="ALL_USERS">All Enabled Accounts</option>
+                  <option value="STAFF">Staff Only (Admin &amp; Manager)</option>
+                </select>
+              </div>
+
+              <div className="md:col-span-4 text-xs text-slate-400">
+                Uses each enabled account&apos;s login email via <code className="text-slate-300">Bcc</code>. Set{" "}
+                <code className="text-slate-300">RESEND_API_KEY</code> (or <code className="text-slate-300">SMTP_HOST</code>) on Render to deliver live emails.
+              </div>
+            </div>
           </form>
 
           <div className="rounded-xl border border-slate-800 bg-slate-900/70 overflow-hidden">
@@ -273,20 +350,21 @@ export default function AlertsPage() {
                     <th className="px-5 py-3">Stock Drop</th>
                     <th className="px-5 py-3">Trigger</th>
                     <th className="px-5 py-3">Reason</th>
-                    <th className="px-5 py-3">Delivery</th>
+                    <th className="px-5 py-3">Webhook</th>
+                    <th className="px-5 py-3">Email</th>
                     <th className="px-5 py-3">Date</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800">
                   {loading ? (
                     <tr>
-                      <td colSpan={6} className="px-5 py-8 text-center text-slate-400">
+                      <td colSpan={7} className="px-5 py-8 text-center text-slate-400">
                         Loading alerts...
                       </td>
                     </tr>
                   ) : !alerts || alerts.content.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="px-5 py-8 text-center text-slate-400">
+                      <td colSpan={7} className="px-5 py-8 text-center text-slate-400">
                         No low-stock alerts recorded yet.
                       </td>
                     </tr>
@@ -314,6 +392,19 @@ export default function AlertsPage() {
                           >
                             {a.deliveryStatus}
                             {a.httpStatus ? ` (${a.httpStatus})` : ""}
+                          </span>
+                        </td>
+                        <td className="px-5 py-3.5">
+                          <span
+                            title={a.emailErrorMessage ?? undefined}
+                            className={`text-xs font-semibold px-2.5 py-0.5 rounded-full border ${
+                              EMAIL_STATUS_STYLES[a.emailStatus ?? "SKIPPED"]
+                            }`}
+                          >
+                            {a.emailStatus ?? "SKIPPED"}
+                            {a.emailStatus === "SENT" && a.emailRecipientCount
+                              ? ` (${a.emailRecipientCount})`
+                              : ""}
                           </span>
                         </td>
                         <td className="px-5 py-3.5 text-xs text-slate-400">

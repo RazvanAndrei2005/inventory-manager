@@ -141,6 +141,8 @@ export interface AnalyticsSummary {
 }
 
 export type AlertDeliveryStatus = "LOGGED" | "SENT" | "FAILED";
+export type EmailDeliveryStatus = "SENT" | "SKIPPED" | "FAILED";
+export type EmailRecipientScope = "ALL_USERS" | "STAFF";
 
 export interface LowStockAlert {
   id: number;
@@ -155,6 +157,9 @@ export interface LowStockAlert {
   deliveryStatus: AlertDeliveryStatus;
   httpStatus: number | null;
   errorMessage: string | null;
+  emailStatus?: EmailDeliveryStatus;
+  emailRecipientCount?: number;
+  emailErrorMessage?: string | null;
   createdAt: string;
 }
 
@@ -163,5 +168,9 @@ export interface LowStockAlertSettings {
   threshold: number;
   webhookUrl: string | null;
   webhookConfigured: boolean;
+  emailEnabled?: boolean;
+  emailScope?: EmailRecipientScope;
+  emailProviderConfigured?: boolean;
+  activeRecipientCount?: number;
   updatedAt: string;
 }
