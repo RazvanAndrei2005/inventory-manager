@@ -287,10 +287,15 @@ test.describe("Inventory Manager E2E Flows", () => {
     await expect(testRow).toBeVisible();
     await expect(testRow).toContainText("SKIPPED");
 
-    // Update email recipient scope to Staff Only
+    // Update email recipient scope & save a webhook URL (verifying raw secret token is masked and input clears)
+    await page.getByPlaceholder("https://discord.com/api/webhooks/...").fill(
+      "https://discord.com/api/webhooks/100/TOP_SECRET_TOKEN_7890"
+    );
     await page.getByLabel("Email Recipients").selectOption("STAFF");
     await page.getByRole("button", { name: "Save Settings" }).click();
     await expect(page.getByText("Low-stock alert settings saved.")).toBeVisible();
     await expect(page.getByText(/2 recipients/)).toBeVisible();
+    await expect(page.getByText("Webhook Active (https://discord.com/••••7890)")).toBeVisible();
+    await expect(page.locator('input[type="password"]')).toHaveValue("");
   });
 });

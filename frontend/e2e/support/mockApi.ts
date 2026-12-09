@@ -103,11 +103,12 @@ export async function setupApi(page: Page): Promise<void> {
   const alertSettings: LowStockAlertSettings = {
     enabled: true,
     threshold: 5,
-    webhookUrl: null,
+    maskedWebhookUrl: null,
     webhookConfigured: false,
     emailEnabled: true,
     emailScope: "ALL_USERS",
     emailProviderConfigured: false,
+    emailProvider: "NONE",
     activeRecipientCount: accounts.filter((a) => a.user.enabled).length,
     updatedAt: new Date().toISOString(),
   };
@@ -487,13 +488,21 @@ export async function setupApi(page: Page): Promise<void> {
           enabled: boolean;
           threshold: number;
           webhookUrl?: string | null;
+          clearWebhook?: boolean;
           emailEnabled?: boolean;
           emailScope?: "ALL_USERS" | "STAFF";
         };
         alertSettings.enabled = body.enabled;
         alertSettings.threshold = Number(body.threshold);
-        alertSettings.webhookUrl = body.webhookUrl ?? null;
-        alertSettings.webhookConfigured = Boolean(alertSettings.webhookUrl);
+        if (body.clearWebhook) {
+          alertSettings.maskedWebhookUrl = null;
+          alertSettings.webhookConfigured = false;
+        } else if (body.webhookUrl && body.webhookUrl.trim()) {
+          const parsed = new URL(body.webhookUrl.trim());
+          const tail = parsed.pathname.slice(-4);
+          alertSettings.maskedWebhookUrl = `${parsed.protocol}//${parsed.host}/••••${tail}`;
+          alertSettings.webhookConfigured = true;
+        }
         if (typeof body.emailEnabled === "boolean") {
           alertSettings.emailEnabled = body.emailEnabled;
         }

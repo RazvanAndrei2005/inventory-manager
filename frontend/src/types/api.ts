@@ -166,11 +166,12 @@ export interface LowStockAlert {
 export interface LowStockAlertSettings {
   enabled: boolean;
   threshold: number;
-  webhookUrl: string | null;
+  maskedWebhookUrl?: string | null;
   webhookConfigured: boolean;
   emailEnabled?: boolean;
   emailScope?: EmailRecipientScope;
   emailProviderConfigured?: boolean;
+  emailProvider?: string;
   activeRecipientCount?: number;
   updatedAt: string;
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Bell, CheckCircle2, RefreshCw, Save, Send, ShieldAlert } from "lucide-react";
+import { Bell, CheckCircle2, RefreshCw, Save, Send, ShieldAlert, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/context/AuthContext";
 import { ApiError, apiFetch } from "@/lib/api";
@@ -32,11 +32,13 @@ export default function AlertsPage() {
   const [page, setPage] = useState(0);
   const [enabled, setEnabled] = useState(true);
   const [threshold, setThreshold] = useState("5");
-  const [webhookUrl, setWebhookUrl] = useState("");
+  const [webhookInput, setWebhookInput] = useState("");
+  const [maskedWebhookUrl, setMaskedWebhookUrl] = useState<string | null>(null);
   const [webhookConfigured, setWebhookConfigured] = useState(false);
   const [emailEnabled, setEmailEnabled] = useState(true);
   const [emailScope, setEmailScope] = useState<EmailRecipientScope>("ALL_USERS");
   const [emailProviderConfigured, setEmailProviderConfigured] = useState(false);
+  const [emailProvider, setEmailProvider] = useState("NONE");
   const [activeRecipientCount, setActiveRecipientCount] = useState(0);
 
   const [loading, setLoading] = useState(true);
@@ -59,18 +61,24 @@ export default function AlertsPage() {
     }
   }, [isManagerOrAdmin, page]);
 
+  const applySettingsResponse = (res: LowStockAlertSettings) => {
+    setEnabled(res.enabled);
+    setThreshold(String(res.threshold));
+    setWebhookInput("");
+    setMaskedWebhookUrl(res.maskedWebhookUrl ?? null);
+    setWebhookConfigured(res.webhookConfigured);
+    setEmailEnabled(res.emailEnabled ?? true);
+    setEmailScope(res.emailScope ?? "ALL_USERS");
+    setEmailProviderConfigured(res.emailProviderConfigured ?? false);
+    setEmailProvider(res.emailProvider ?? "NONE");
+    setActiveRecipientCount(res.activeRecipientCount ?? 0);
+  };
+
   const loadSettings = useCallback(async () => {
     if (!isManagerOrAdmin) return;
     try {
       const res = await apiFetch<LowStockAlertSettings>("/api/alerts/settings");
-      setEnabled(res.enabled);
-      setThreshold(String(res.threshold));
-      setWebhookUrl(res.webhookUrl ?? "");
-      setWebhookConfigured(res.webhookConfigured);
-      setEmailEnabled(res.emailEnabled ?? true);
-      setEmailScope(res.emailScope ?? "ALL_USERS");
-      setEmailProviderConfigured(res.emailProviderConfigured ?? false);
-      setActiveRecipientCount(res.activeRecipientCount ?? 0);
+      applySettingsResponse(res);
     } catch {
       // keep defaults on transient error
     }
@@ -88,8 +96,7 @@ export default function AlertsPage() {
     });
   }, [loadSettings]);
 
-  const handleSaveSettings = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const saveSettingsPayload = async (clearWebhook: boolean) => {
     if (!isAdmin) return;
     setSaving(true);
     setError(null);
@@ -100,25 +107,24 @@ export default function AlertsPage() {
         body: JSON.stringify({
           enabled,
           threshold: Number(threshold),
-          webhookUrl: webhookUrl.trim() || null,
+          webhookUrl: clearWebhook ? null : webhookInput.trim() || null,
+          clearWebhook,
           emailEnabled,
           emailScope,
         }),
       });
-      setEnabled(res.enabled);
-      setThreshold(String(res.threshold));
-      setWebhookUrl(res.webhookUrl ?? "");
-      setWebhookConfigured(res.webhookConfigured);
-      setEmailEnabled(res.emailEnabled ?? true);
-      setEmailScope(res.emailScope ?? "ALL_USERS");
-      setEmailProviderConfigured(res.emailProviderConfigured ?? false);
-      setActiveRecipientCount(res.activeRecipientCount ?? 0);
-      setNotice("Low-stock alert settings saved.");
+      applySettingsResponse(res);
+      setNotice(clearWebhook ? "Saved webhook removed." : "Low-stock alert settings saved.");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to save alert settings");
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleSaveSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await saveSettingsPayload(false);
   };
 
   const handleSendTest = async () => {
@@ -138,7 +144,7 @@ export default function AlertsPage() {
           ? `Email sent to ${created.emailRecipientCount ?? 0} account(s)`
           : created.emailStatus === "FAILED"
             ? `Email failed: ${created.emailErrorMessage ?? "unknown error"}`
-            : "Email skipped (configure RESEND_API_KEY or SMTP_HOST on Render)";
+            : "Email skipped (configure BREVO_API_KEY, RESEND_API_KEY, or SMTP_HOST on Render)";
       setNotice(`Test alert recorded — ${webhookMsg} · ${emailMsg}.`);
       setPage(0);
       await loadAlerts();
@@ -221,7 +227,9 @@ export default function AlertsPage() {
                       : "bg-slate-800 text-slate-300 border-slate-700"
                   }`}
                 >
-                  {webhookConfigured ? "Webhook Configured" : "Webhook: Log Only"}
+                  {webhookConfigured
+                    ? `Webhook Active (${maskedWebhookUrl ?? "masked"})`
+                    : "Webhook: Log Only"}
                 </span>
                 <span
                   className={`text-xs font-semibold px-2.5 py-1 rounded-full border ${
@@ -231,7 +239,7 @@ export default function AlertsPage() {
                   }`}
                 >
                   {emailProviderConfigured
-                    ? `Email Ready (${activeRecipientCount} ${activeRecipientCount === 1 ? "account" : "accounts"})`
+                    ? `${emailProvider} Ready (${activeRecipientCount} ${activeRecipientCount === 1 ? "account" : "accounts"})`
                     : `Mail Key Not Set (${activeRecipientCount} ${activeRecipientCount === 1 ? "recipient" : "recipients"})`}
                 </span>
               </div>
@@ -268,15 +276,33 @@ export default function AlertsPage() {
               </div>
 
               <div className="md:col-span-4">
-                <label className="block text-xs font-medium text-slate-300 mb-1">
-                  Webhook URL (Optional)
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-medium text-slate-300">
+                    {webhookConfigured ? "Replace Webhook URL (Secret Masked)" : "Webhook URL (Optional)"}
+                  </label>
+                  {isAdmin && webhookConfigured && (
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => void saveSettingsPayload(true)}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-red-400 hover:text-red-300 cursor-pointer"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      Remove Webhook
+                    </button>
+                  )}
+                </div>
                 <input
-                  type="url"
+                  type="password"
+                  autoComplete="off"
                   disabled={!isAdmin}
-                  value={webhookUrl}
-                  onChange={(e) => setWebhookUrl(e.target.value)}
-                  placeholder="https://discord.com/api/webhooks/..."
+                  value={webhookInput}
+                  onChange={(e) => setWebhookInput(e.target.value)}
+                  placeholder={
+                    webhookConfigured && maskedWebhookUrl
+                      ? `Saved: ${maskedWebhookUrl} (paste new URL to replace)`
+                      : "https://discord.com/api/webhooks/..."
+                  }
                   className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500 disabled:opacity-60"
                 />
               </div>
@@ -326,8 +352,9 @@ export default function AlertsPage() {
               </div>
 
               <div className="md:col-span-4 text-xs text-slate-400">
-                Uses each enabled account&apos;s login email via <code className="text-slate-300">Bcc</code>. Set{" "}
-                <code className="text-slate-300">RESEND_API_KEY</code> (or <code className="text-slate-300">SMTP_HOST</code>) on Render to deliver live emails.
+                Sends individual notifications to each enabled account&apos;s login email. Configure{" "}
+                <code className="text-slate-300">BREVO_API_KEY</code> +{" "}
+                <code className="text-slate-300">MAIL_FROM</code> (works with any Gmail address, no domain needed) on Render.
               </div>
             </div>
           </form>
