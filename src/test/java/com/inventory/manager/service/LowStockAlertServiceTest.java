@@ -5,6 +5,7 @@ import com.inventory.manager.dto.LowStockAlertSettingsDto;
 import com.inventory.manager.dto.LowStockAlertSettingsUpdateDto;
 import com.inventory.manager.entity.AlertDeliveryStatus;
 import com.inventory.manager.entity.EmailDeliveryStatus;
+import com.inventory.manager.entity.EmailRecipientScope;
 import com.inventory.manager.entity.LowStockAlert;
 import com.inventory.manager.entity.LowStockAlertSettings;
 import com.inventory.manager.event.LowStockDetectedEvent;
@@ -20,6 +21,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -80,7 +82,7 @@ class LowStockAlertServiceTest {
         HttpResponse<String> response = mock(HttpResponse.class);
 
         when(settingsRepo.findById(LowStockAlertSettings.SINGLETON_ID)).thenReturn(Optional.of(
-                new LowStockAlertSettings(1L, true, 5, "https://hooks.example.com/fail", Instant.now())
+                new LowStockAlertSettings(1L, true, 5, "https://hooks.example.com/secret-token-xyz", Instant.now())
         ));
         when(response.statusCode()).thenReturn(502);
         when(httpClient.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class))).thenReturn(response);
@@ -98,7 +100,7 @@ class LowStockAlertServiceTest {
 
         assertThat(result.getDeliveryStatus()).isEqualTo(AlertDeliveryStatus.FAILED);
         assertThat(result.getHttpStatus()).isEqualTo(502);
-        assertThat(result.getErrorMessage()).contains("502");
+        assertThat(result.getErrorMessage()).contains("502").doesNotContain("secret-token-xyz");
     }
 
     @Test
@@ -128,10 +130,13 @@ class LowStockAlertServiceTest {
     }
 
     @Test
-    void updateSettings_validatesWebhookSchemeAndBlocksMetadataHost() {
+    void updateSettings_masksWebhookSecretPreservesExistingOnBlankAndClearsExplicitly() {
         LowStockAlertRepository alertRepo = mock(LowStockAlertRepository.class);
         LowStockAlertSettingsRepository settingsRepo = mock(LowStockAlertSettingsRepository.class);
         LowStockEmailService emailService = mock(LowStockEmailService.class);
+        when(emailService.activeProviderName()).thenReturn("BREVO");
+        when(emailService.resolveRecipientEmails(any())).thenReturn(List.of("u1@gmail.com", "u2@gmail.com"));
+
         LowStockAlertService service = new LowStockAlertService(
                 alertRepo, settingsRepo, emailService, objectMapper, mock(HttpClient.class), "");
 
@@ -145,17 +150,33 @@ class LowStockAlertServiceTest {
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("not permitted");
 
-        when(settingsRepo.findById(LowStockAlertSettings.SINGLETON_ID)).thenReturn(Optional.empty());
+        LowStockAlertSettings persisted = new LowStockAlertSettings();
+        when(settingsRepo.findById(LowStockAlertSettings.SINGLETON_ID)).thenReturn(Optional.of(persisted));
         when(settingsRepo.save(any(LowStockAlertSettings.class))).thenAnswer(inv -> inv.getArgument(0));
 
+        // 1) Save webhook with secret token -> DTO masks token and never exposes raw URL
         LowStockAlertSettingsDto updated = service.updateSettings(
-                new LowStockAlertSettingsUpdateDto(true, 8, "  https://discord.com/api/webhooks/demo  "));
+                new LowStockAlertSettingsUpdateDto(true, 8, "  https://discord.com/api/webhooks/12345/SUPER_SECRET_TOKEN_9876  "));
         assertThat(updated.getThreshold()).isEqualTo(8);
-        assertThat(updated.getWebhookUrl()).isEqualTo("https://discord.com/api/webhooks/demo");
         assertThat(updated.isWebhookConfigured()).isTrue();
+        assertThat(updated.getMaskedWebhookUrl()).isEqualTo("https://discord.com/••••9876");
+        assertThat(updated.getMaskedWebhookUrl()).doesNotContain("SUPER_SECRET_TOKEN");
+        assertThat(updated.getEmailProvider()).isEqualTo("BREVO");
+
+        // 2) Updating threshold with blank webhookUrl preserves existing saved webhook
+        LowStockAlertSettingsDto preserved = service.updateSettings(
+                new LowStockAlertSettingsUpdateDto(true, 10, "", false, true, EmailRecipientScope.STAFF));
+        assertThat(preserved.isWebhookConfigured()).isTrue();
+        assertThat(persisted.getWebhookUrl()).contains("SUPER_SECRET_TOKEN_9876");
+
+        // 3) Explicit clearWebhook=true wipes saved webhook
+        LowStockAlertSettingsDto cleared = service.updateSettings(
+                new LowStockAlertSettingsUpdateDto(true, 10, null, true, true, EmailRecipientScope.STAFF));
+        assertThat(cleared.isWebhookConfigured()).isFalse();
+        assertThat(cleared.getMaskedWebhookUrl()).isNull();
+        assertThat(persisted.getWebhookUrl()).isNull();
 
         ArgumentCaptor<LowStockAlertSettings> captor = ArgumentCaptor.forClass(LowStockAlertSettings.class);
-        verify(settingsRepo).save(captor.capture());
-        assertThat(captor.getValue().getId()).isEqualTo(1L);
+        verify(settingsRepo, org.mockito.Mockito.times(3)).save(captor.capture());
     }
 }

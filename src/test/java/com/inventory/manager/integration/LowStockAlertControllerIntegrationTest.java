@@ -38,7 +38,8 @@ class LowStockAlertControllerIntegrationTest extends AbstractIntegrationTest {
                 .andExpect(jsonPath("$.enabled").value(true))
                 .andExpect(jsonPath("$.threshold").value(5));
 
-        LowStockAlertSettingsUpdateDto updateReq = new LowStockAlertSettingsUpdateDto(true, 8, null);
+        LowStockAlertSettingsUpdateDto updateReq = new LowStockAlertSettingsUpdateDto(
+                true, 8, "https://discord.com/api/webhooks/999/SECRET_WEBHOOK_KEY_1234");
 
         // MANAGER cannot modify global alert settings -> 403
         mockMvc.perform(put("/api/alerts/settings")
@@ -47,13 +48,16 @@ class LowStockAlertControllerIntegrationTest extends AbstractIntegrationTest {
                         .content(objectMapper.writeValueAsString(updateReq)))
                 .andExpect(status().isForbidden());
 
-        // ADMIN updates threshold -> 200
+        // ADMIN updates threshold & webhook -> 200 with masked webhook (raw secret token never exposed)
         mockMvc.perform(put("/api/alerts/settings")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(updateReq)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.threshold").value(8));
+                .andExpect(jsonPath("$.threshold").value(8))
+                .andExpect(jsonPath("$.webhookConfigured").value(true))
+                .andExpect(jsonPath("$.maskedWebhookUrl").value("https://discord.com/••••1234"))
+                .andExpect(jsonPath("$.webhookUrl").doesNotExist());
 
         // MANAGER can trigger manual test alert -> 200
         mockMvc.perform(post("/api/alerts/test")

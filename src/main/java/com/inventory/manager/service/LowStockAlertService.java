@@ -91,12 +91,17 @@ public class LowStockAlertService {
 
     @Transactional
     public LowStockAlertSettingsDto updateSettings(LowStockAlertSettingsUpdateDto request) {
-        String normalizedUrl = normalizeAndValidateWebhookUrl(request.getWebhookUrl());
         LowStockAlertSettings settings = loadSettingsOrDefault();
         settings.setId(LowStockAlertSettings.SINGLETON_ID);
         settings.setEnabled(request.isEnabled());
         settings.setThreshold(request.getThreshold());
-        settings.setWebhookUrl(normalizedUrl);
+
+        if (request.isClearWebhook()) {
+            settings.setWebhookUrl(null);
+        } else if (request.getWebhookUrl() != null && !request.getWebhookUrl().isBlank()) {
+            settings.setWebhookUrl(normalizeAndValidateWebhookUrl(request.getWebhookUrl()));
+        }
+
         settings.setEmailEnabled(request.isEmailEnabled());
         settings.setEmailScope(request.getEmailScope() != null ? request.getEmailScope() : EmailRecipientScope.ALL_USERS);
         settings.setUpdatedAt(Instant.now());
@@ -153,6 +158,7 @@ public class LowStockAlertService {
     }
 
     private void deliverWebhook(LowStockAlert alert, String webhookUrl) {
+        URI targetUri = URI.create(webhookUrl);
         try {
             String summaryText = String.format(
                     "[Low Stock Alert] %s (%s) dropped from %d to %d units (threshold: %d, trigger: %s)",
@@ -180,7 +186,7 @@ public class LowStockAlertService {
 
             String jsonBody = objectMapper.writeValueAsString(payload);
             HttpRequest httpRequest = HttpRequest.newBuilder()
-                    .uri(URI.create(webhookUrl))
+                    .uri(targetUri)
                     .timeout(WEBHOOK_TIMEOUT)
                     .header("Content-Type", "application/json")
                     .header("User-Agent", "InventoryManager-Alerts/1.0")
@@ -194,17 +200,18 @@ public class LowStockAlertService {
                 alert.setDeliveryStatus(AlertDeliveryStatus.SENT);
             } else {
                 alert.setDeliveryStatus(AlertDeliveryStatus.FAILED);
-                alert.setErrorMessage(truncate("Webhook returned HTTP " + statusCode, 500));
+                alert.setErrorMessage("Webhook endpoint returned HTTP " + statusCode);
             }
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             alert.setDeliveryStatus(AlertDeliveryStatus.FAILED);
             alert.setErrorMessage("Webhook delivery interrupted");
         } catch (Exception ex) {
-            log.warn("Low-stock webhook delivery failed for product={} ({}): {}",
-                    alert.getProductSku(), webhookUrl, ex.getMessage());
+            // Never log the full webhook URL path because Discord/Slack embed secret tokens in the path
+            log.warn("Low-stock webhook delivery failed for product={} (host={}, errorType={})",
+                    alert.getProductSku(), targetUri.getHost(), ex.getClass().getSimpleName());
             alert.setDeliveryStatus(AlertDeliveryStatus.FAILED);
-            alert.setErrorMessage(truncate(ex.getMessage() != null ? ex.getMessage() : "Webhook delivery failed", 500));
+            alert.setErrorMessage("Webhook request failed (connection or timeout error)");
         }
     }
 
@@ -225,6 +232,25 @@ public class LowStockAlertService {
             return settings.getWebhookUrl().trim();
         }
         return defaultWebhookUrl.isBlank() ? null : defaultWebhookUrl;
+    }
+
+    static String maskWebhookUrl(String rawUrl) {
+        if (rawUrl == null || rawUrl.isBlank()) {
+            return null;
+        }
+        try {
+            URI uri = URI.create(rawUrl.trim());
+            String scheme = uri.getScheme() != null ? uri.getScheme() : "https";
+            String host = uri.getHost() != null ? uri.getHost() : "webhook";
+            String path = uri.getPath();
+            if (path == null || path.isEmpty() || "/".equals(path)) {
+                return scheme + "://" + host + "/••••";
+            }
+            String tail = path.length() >= 4 ? path.substring(path.length() - 4) : "";
+            return scheme + "://" + host + "/••••" + tail;
+        } catch (IllegalArgumentException ex) {
+            return "••••";
+        }
     }
 
     static String normalizeAndValidateWebhookUrl(String rawUrl) {
@@ -257,16 +283,18 @@ public class LowStockAlertService {
         EmailRecipientScope scope = settings.getEmailScope() != null
                 ? settings.getEmailScope()
                 : EmailRecipientScope.ALL_USERS;
-        boolean providerConfigured = emailService != null && emailService.isEmailProviderConfigured();
+        String provider = emailService != null ? emailService.activeProviderName() : "NONE";
+        boolean providerConfigured = !"NONE".equals(provider);
         int recipientCount = emailService != null ? emailService.resolveRecipientEmails(scope).size() : 0;
         return new LowStockAlertSettingsDto(
                 settings.isEnabled(),
                 settings.getThreshold(),
-                settings.getWebhookUrl(),
+                maskWebhookUrl(effectiveUrl),
                 effectiveUrl != null && !effectiveUrl.isBlank(),
                 settings.isEmailEnabled(),
                 scope,
                 providerConfigured,
+                provider,
                 recipientCount,
                 settings.getUpdatedAt()
         );
@@ -291,12 +319,5 @@ public class LowStockAlertService {
                 alert.getEmailErrorMessage(),
                 alert.getCreatedAt()
         );
-    }
-
-    private static String truncate(String value, int maxLen) {
-        if (value == null || value.length() <= maxLen) {
-            return value;
-        }
-        return value.substring(0, maxLen);
     }
 }

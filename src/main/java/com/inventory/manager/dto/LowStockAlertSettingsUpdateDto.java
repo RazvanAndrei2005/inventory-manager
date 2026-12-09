@@ -21,14 +21,20 @@ public class LowStockAlertSettingsUpdateDto {
     @Max(value = 10000, message = "Threshold must not exceed 10,000")
     private int threshold;
 
+    /**
+     * New webhook URL to save. If blank/null and {@code clearWebhook} is false,
+     * any previously saved webhook URL is preserved without requiring it to be sent back.
+     */
     @Size(max = 512, message = "Webhook URL must not exceed 512 characters")
     private String webhookUrl;
+
+    private boolean clearWebhook = false;
 
     private boolean emailEnabled = true;
 
     private EmailRecipientScope emailScope = EmailRecipientScope.ALL_USERS;
 
     public LowStockAlertSettingsUpdateDto(boolean enabled, int threshold, String webhookUrl) {
-        this(enabled, threshold, webhookUrl, true, EmailRecipientScope.ALL_USERS);
+        this(enabled, threshold, webhookUrl, false, true, EmailRecipientScope.ALL_USERS);
     }
 }
