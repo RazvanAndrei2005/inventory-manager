@@ -222,4 +222,36 @@ class StockMovementServiceTest {
         assertThat(dto.getProductSku()).isEqualTo("SKU-001");
         assertThat(dto.getCreatedByUsername()).isEqualTo("admin");
     }
+
+    @Test
+    void recordMovement_publishesLowStockEventOnlyWhenCrossingThresholdDownward() {
+        org.springframework.context.ApplicationEventPublisher publisher =
+                org.mockito.Mockito.mock(org.springframework.context.ApplicationEventPublisher.class);
+        com.inventory.manager.repository.LowStockAlertSettingsRepository settingsRepo =
+                org.mockito.Mockito.mock(com.inventory.manager.repository.LowStockAlertSettingsRepository.class);
+        when(settingsRepo.findById(com.inventory.manager.entity.LowStockAlertSettings.SINGLETON_ID))
+                .thenReturn(Optional.of(new com.inventory.manager.entity.LowStockAlertSettings(
+                        1L, true, 5, null, Instant.now())));
+        when(stockMovementRepository.save(any(StockMovement.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        StockMovementService eventAwareService = new StockMovementService(
+                stockMovementRepository, productRepository, userRepository, publisher, settingsRepo);
+        Product product = sampleProduct(4);
+        User user = sampleUser();
+
+        // Crossing from 7 -> 4 triggers LowStockDetectedEvent
+        eventAwareService.recordMovement(product, StockMovementType.SALE, -3, 4, "Order #1", user);
+        ArgumentCaptor<com.inventory.manager.event.LowStockDetectedEvent> eventCaptor =
+                ArgumentCaptor.forClass(com.inventory.manager.event.LowStockDetectedEvent.class);
+        verify(publisher).publishEvent(eventCaptor.capture());
+        assertThat(eventCaptor.getValue().previousQuantity()).isEqualTo(7);
+        assertThat(eventCaptor.getValue().currentQuantity()).isEqualTo(4);
+
+        // Already below threshold (4 -> 2) does not spam duplicate alert
+        eventAwareService.recordMovement(product, StockMovementType.SALE, -2, 2, "Order #2", user);
+        // Restock upward (2 -> 10) does not trigger alert
+        eventAwareService.recordMovement(product, StockMovementType.RESTOCK, 8, 10, "Restock", user);
+        verify(publisher, org.mockito.Mockito.times(1))
+                .publishEvent(any(com.inventory.manager.event.LowStockDetectedEvent.class));
+    }
 }

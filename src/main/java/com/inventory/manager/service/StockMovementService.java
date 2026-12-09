@@ -2,18 +2,23 @@ package com.inventory.manager.service;
 
 import com.inventory.manager.dto.StockAdjustmentRequestDto;
 import com.inventory.manager.dto.StockMovementResponseDto;
+import com.inventory.manager.entity.LowStockAlertSettings;
 import com.inventory.manager.entity.Product;
 import com.inventory.manager.entity.StockMovement;
 import com.inventory.manager.entity.StockMovementType;
 import com.inventory.manager.entity.User;
+import com.inventory.manager.event.LowStockDetectedEvent;
 import com.inventory.manager.exception.BadRequestException;
 import com.inventory.manager.exception.ResourceNotFoundException;
+import com.inventory.manager.repository.LowStockAlertSettingsRepository;
 import com.inventory.manager.repository.ProductRepository;
 import com.inventory.manager.repository.StockMovementRepository;
 import com.inventory.manager.repository.UserRepository;
 import com.inventory.manager.security.CustomUserDetails;
 import com.inventory.manager.specification.StockMovementSpecification;
 import com.inventory.manager.util.CsvExportUtil;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -34,13 +39,26 @@ public class StockMovementService {
     private final StockMovementRepository stockMovementRepository;
     private final ProductRepository productRepository;
     private final UserRepository userRepository;
+    private final ApplicationEventPublisher eventPublisher;
+    private final LowStockAlertSettingsRepository alertSettingsRepository;
 
     public StockMovementService(StockMovementRepository stockMovementRepository,
                                 ProductRepository productRepository,
                                 UserRepository userRepository) {
+        this(stockMovementRepository, productRepository, userRepository, null, null);
+    }
+
+    @Autowired
+    public StockMovementService(StockMovementRepository stockMovementRepository,
+                                ProductRepository productRepository,
+                                UserRepository userRepository,
+                                ApplicationEventPublisher eventPublisher,
+                                LowStockAlertSettingsRepository alertSettingsRepository) {
         this.stockMovementRepository = stockMovementRepository;
         this.productRepository = productRepository;
         this.userRepository = userRepository;
+        this.eventPublisher = eventPublisher;
+        this.alertSettingsRepository = alertSettingsRepository;
     }
 
     @Transactional
@@ -63,7 +81,37 @@ public class StockMovementService {
         movement.setQuantityAfter(quantityAfter);
         movement.setReason(reason);
         movement.setCreatedBy(createdBy);
-        return stockMovementRepository.save(movement);
+        StockMovement saved = stockMovementRepository.save(movement);
+        publishLowStockIfThresholdCrossed(product, type, quantityChange, quantityAfter, reason);
+        return saved;
+    }
+
+    private void publishLowStockIfThresholdCrossed(Product product,
+                                                   StockMovementType type,
+                                                   int quantityChange,
+                                                   int quantityAfter,
+                                                   String reason) {
+        if (eventPublisher == null || quantityChange >= 0) {
+            return;
+        }
+        LowStockAlertSettings settings = alertSettingsRepository != null
+                ? alertSettingsRepository.findById(LowStockAlertSettings.SINGLETON_ID).orElse(null)
+                : null;
+        boolean enabled = settings == null || settings.isEnabled();
+        int threshold = settings != null ? settings.getThreshold() : LowStockAlertSettings.DEFAULT_THRESHOLD;
+        int previousQuantity = quantityAfter - quantityChange;
+        if (enabled && previousQuantity > threshold && quantityAfter <= threshold) {
+            eventPublisher.publishEvent(new LowStockDetectedEvent(
+                    product.getId(),
+                    product.getName(),
+                    product.getSku(),
+                    previousQuantity,
+                    quantityAfter,
+                    threshold,
+                    type.name(),
+                    reason
+            ));
+        }
     }
 
     @Transactional
