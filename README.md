@@ -138,7 +138,7 @@ Role management, instant account disablement (revoking active refresh tokens), s
   * Escaped SQL `LIKE` wildcards (`%`, `_`, `\`) in dynamic JPA Specifications, BCrypt 72-char password bounds, and OWASP spreadsheet formula-injection neutralization (`=`, `+`, `-`, `@`, `\t`, `\r`) in CSV exports.
 * **Event-Driven Low-Stock Alerts, Emails & Webhooks**:
   * Stock deductions crossing the configured threshold publish `LowStockDetectedEvent`, handled asynchronously (`@Async` + `@TransactionalEventListener(phase = AFTER_COMMIT)`) so rolled-back orders never trigger phantom alerts.
-  * Sends HTML + plain-text emails via `Bcc` to enabled account login emails (`All Enabled Accounts` or `Staff Only`) using **Resend HTTPS API** or **SMTP**, plus optional Slack/Discord/HTTP JSON webhooks with SSRF host validation.
+  * Sends HTML-escaped + plain-text emails to enabled account login emails (`All Enabled Accounts` or `Staff Only`) using **Brevo HTTPS API** (`messageVersions` per-recipient envelopes — works with any verified sender address without a custom domain), **Resend HTTPS API**, or **SMTP**, while masking webhook tokens in API responses and sanitizing upstream error logs.
 * **Pluggable Product Media Storage**:
   * Supports **S3-compatible object storage** (Cloudflare R2, AWS S3, MinIO) via AWS SDK v2 with an automatic **zero-config PostgreSQL fallback** (`product_images` binary table isolated from `products` queries) when S3 credentials are omitted.
   * Enforces **magic-byte signature inspection** (`PNG`, `JPEG`, `WebP`, `GIF` — rejecting `SVG` XSS payloads), **header-level dimension bomb protection** (`≤ 4096×4096`), automatic proportional downscaling (`≤ 800px`), and immutable `ETag` / `304 Not Modified` HTTP caching.
@@ -169,7 +169,7 @@ inventory-manager/
 │   └── util/            # CsvExportUtil, ExportResponseUtil, ImageValidationUtil
 ├── src/main/resources/db/migration/
 │   └── V1..V9__*.sql    # Flyway schema migrations (users, products, stock_movements, orders, refresh_tokens, admin_audit_logs, revoked_access_tokens, product_images, low_stock_alerts)
-├── src/test/java/       # 102 unit tests + Testcontainers PostgreSQL integration suites
+├── src/test/java/       # 103 unit tests + Testcontainers PostgreSQL integration suites
 └── frontend/
     ├── src/app/         # Next.js 16 routes (/, /login, /register, /products, /categories, /orders, /stock-movements, /alerts, /admin/users)
     ├── src/components/  # AppShell role-aware navigation & ProductThumbnail components
@@ -206,9 +206,10 @@ Copy `.env.example` to `.env` (gitignored). Required secrets intentionally have 
 | `STORAGE_MODE` | *(Optional)* Image backend (`auto`, `s3`, `database`) | `auto` |
 | `S3_BUCKET` / `S3_ACCESS_KEY` / `S3_SECRET_KEY` | *(Optional)* S3 / Cloudflare R2 / MinIO credentials | Omit for automatic PostgreSQL fallback |
 | `S3_ENDPOINT` / `S3_REGION` / `S3_PUBLIC_BASE_URL` | *(Optional)* Custom S3 endpoint, region & CDN base URL | `auto` |
-| `ALERT_WEBHOOK_URL` | *(Optional)* Default Slack / Discord / HTTP webhook URL for low-stock alerts | Configurable in `/alerts` UI |
-| `RESEND_API_KEY` / `MAIL_FROM` | *(Optional)* Resend HTTPS API key & sender address for low-stock emails | Recommended on Render |
-| `SMTP_HOST` / `SMTP_PORT` / `SMTP_USERNAME` / `SMTP_PASSWORD` | *(Optional)* Standard SMTP credentials (fallback if `RESEND_API_KEY` unset) | `587` (STARTTLS) |
+| `ALERT_WEBHOOK_URL` | *(Optional)* Default Slack / Discord / HTTP webhook URL for low-stock alerts | Masked in `/alerts` UI |
+| `BREVO_API_KEY` / `MAIL_FROM` | *(Optional)* Brevo HTTPS API key & verified sender address (no custom domain required) | Recommended on Render |
+| `RESEND_API_KEY` | *(Optional)* Resend HTTPS API key (requires verified domain to email external users) | Fallback if `BREVO_API_KEY` unset |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_USERNAME` / `SMTP_PASSWORD` | *(Optional)* Standard SMTP credentials (fallback if HTTPS mail keys unset) | `587` (STARTTLS) |
 
 ### 2. Run Backend & Database
 
