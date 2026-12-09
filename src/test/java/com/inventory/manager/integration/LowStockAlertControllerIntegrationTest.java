@@ -4,6 +4,7 @@ import com.inventory.manager.dto.LowStockAlertSettingsUpdateDto;
 import com.inventory.manager.dto.OrderItemRequestDto;
 import com.inventory.manager.dto.OrderRequestDto;
 import com.inventory.manager.entity.Category;
+import com.inventory.manager.entity.EmailRecipientScope;
 import com.inventory.manager.entity.Product;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
@@ -59,7 +60,18 @@ class LowStockAlertControllerIntegrationTest extends AbstractIntegrationTest {
                 .andExpect(jsonPath("$.maskedWebhookUrl").value("https://discord.com/••••1234"))
                 .andExpect(jsonPath("$.webhookUrl").doesNotExist());
 
-        // MANAGER can trigger manual test alert -> 200
+        // ADMIN clears the saved webhook explicitly before running local-log test alert
+        LowStockAlertSettingsUpdateDto clearReq = new LowStockAlertSettingsUpdateDto(
+                true, 8, null, true, true, EmailRecipientScope.ALL_USERS);
+        mockMvc.perform(put("/api/alerts/settings")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(clearReq)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.webhookConfigured").value(false))
+                .andExpect(jsonPath("$.maskedWebhookUrl").isEmpty());
+
+        // MANAGER can trigger manual test alert -> 200 (LOGGED locally since webhook was cleared)
         mockMvc.perform(post("/api/alerts/test")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + managerToken))
                 .andExpect(status().isOk())
