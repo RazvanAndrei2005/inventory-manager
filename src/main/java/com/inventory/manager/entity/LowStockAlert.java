@@ -62,6 +62,16 @@ public class LowStockAlert {
     @Column(name = "error_message", length = 500)
     private String errorMessage;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "email_status", nullable = false, length = 20)
+    private EmailDeliveryStatus emailStatus = EmailDeliveryStatus.SKIPPED;
+
+    @Column(name = "email_recipient_count", nullable = false)
+    private int emailRecipientCount = 0;
+
+    @Column(name = "email_error_message", length = 500)
+    private String emailErrorMessage;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 

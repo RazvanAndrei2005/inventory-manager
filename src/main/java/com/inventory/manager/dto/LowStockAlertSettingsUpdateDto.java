@@ -1,5 +1,6 @@
 package com.inventory.manager.dto;
 
+import com.inventory.manager.entity.EmailRecipientScope;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Size;
@@ -22,4 +23,12 @@ public class LowStockAlertSettingsUpdateDto {
 
     @Size(max = 512, message = "Webhook URL must not exceed 512 characters")
     private String webhookUrl;
+
+    private boolean emailEnabled = true;
+
+    private EmailRecipientScope emailScope = EmailRecipientScope.ALL_USERS;
+
+    public LowStockAlertSettingsUpdateDto(boolean enabled, int threshold, String webhookUrl) {
+        this(enabled, threshold, webhookUrl, true, EmailRecipientScope.ALL_USERS);
+    }
 }
