@@ -4,12 +4,14 @@ import com.inventory.manager.dto.LowStockAlertResponseDto;
 import com.inventory.manager.dto.LowStockAlertSettingsDto;
 import com.inventory.manager.dto.LowStockAlertSettingsUpdateDto;
 import com.inventory.manager.entity.AlertDeliveryStatus;
+import com.inventory.manager.entity.EmailDeliveryStatus;
 import com.inventory.manager.entity.LowStockAlert;
 import com.inventory.manager.entity.LowStockAlertSettings;
 import com.inventory.manager.event.LowStockDetectedEvent;
 import com.inventory.manager.exception.BadRequestException;
 import com.inventory.manager.repository.LowStockAlertRepository;
 import com.inventory.manager.repository.LowStockAlertSettingsRepository;
+import com.inventory.manager.service.LowStockEmailService.EmailDeliveryResult;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import tools.jackson.databind.ObjectMapper;
@@ -51,8 +53,12 @@ class LowStockAlertServiceTest {
             return a;
         });
 
+        LowStockEmailService emailService = mock(LowStockEmailService.class);
+        when(emailService.sendLowStockEmail(any(), any()))
+                .thenReturn(new EmailDeliveryResult(EmailDeliveryStatus.SENT, 3, null));
+
         LowStockAlertService service = new LowStockAlertService(
-                alertRepo, settingsRepo, objectMapper, httpClient, "");
+                alertRepo, settingsRepo, emailService, objectMapper, httpClient, "");
         LowStockAlertResponseDto result = service.recordAndDeliver(
                 new LowStockDetectedEvent(10L, "Keyboard", "SKU-KB", 8, 4, 5, "SALE", "Order #100")
         );
@@ -61,6 +67,8 @@ class LowStockAlertServiceTest {
         assertThat(result.getDeliveryStatus()).isEqualTo(AlertDeliveryStatus.SENT);
         assertThat(result.getHttpStatus()).isEqualTo(204);
         assertThat(result.getErrorMessage()).isNull();
+        assertThat(result.getEmailStatus()).isEqualTo(EmailDeliveryStatus.SENT);
+        assertThat(result.getEmailRecipientCount()).isEqualTo(3);
     }
 
     @Test
@@ -78,8 +86,12 @@ class LowStockAlertServiceTest {
         when(httpClient.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class))).thenReturn(response);
         when(alertRepo.save(any(LowStockAlert.class))).thenAnswer(inv -> inv.getArgument(0));
 
+        LowStockEmailService emailService = mock(LowStockEmailService.class);
+        when(emailService.sendLowStockEmail(any(), any()))
+                .thenReturn(new EmailDeliveryResult(EmailDeliveryStatus.SKIPPED, 0, null));
+
         LowStockAlertService service = new LowStockAlertService(
-                alertRepo, settingsRepo, objectMapper, httpClient, "");
+                alertRepo, settingsRepo, emailService, objectMapper, httpClient, "");
         LowStockAlertResponseDto result = service.recordAndDeliver(
                 new LowStockDetectedEvent(10L, "Keyboard", "SKU-KB", 6, 5, 5, "ADJUSTMENT", "Damaged")
         );
@@ -100,8 +112,12 @@ class LowStockAlertServiceTest {
         ));
         when(alertRepo.save(any(LowStockAlert.class))).thenAnswer(inv -> inv.getArgument(0));
 
+        LowStockEmailService emailService = mock(LowStockEmailService.class);
+        when(emailService.sendLowStockEmail(any(), any()))
+                .thenReturn(new EmailDeliveryResult(EmailDeliveryStatus.SKIPPED, 0, null));
+
         LowStockAlertService service = new LowStockAlertService(
-                alertRepo, settingsRepo, objectMapper, httpClient, "");
+                alertRepo, settingsRepo, emailService, objectMapper, httpClient, "");
         LowStockAlertResponseDto result = service.recordAndDeliver(
                 new LowStockDetectedEvent(10L, "Mouse", "SKU-MS", 7, 3, 5, "SALE", "Order #101")
         );
@@ -115,8 +131,9 @@ class LowStockAlertServiceTest {
     void updateSettings_validatesWebhookSchemeAndBlocksMetadataHost() {
         LowStockAlertRepository alertRepo = mock(LowStockAlertRepository.class);
         LowStockAlertSettingsRepository settingsRepo = mock(LowStockAlertSettingsRepository.class);
+        LowStockEmailService emailService = mock(LowStockEmailService.class);
         LowStockAlertService service = new LowStockAlertService(
-                alertRepo, settingsRepo, objectMapper, mock(HttpClient.class), "");
+                alertRepo, settingsRepo, emailService, objectMapper, mock(HttpClient.class), "");
 
         assertThatThrownBy(() -> service.updateSettings(
                 new LowStockAlertSettingsUpdateDto(true, 5, "ftp://example.com/hook")))

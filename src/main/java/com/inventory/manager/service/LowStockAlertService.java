@@ -4,12 +4,15 @@ import com.inventory.manager.dto.LowStockAlertResponseDto;
 import com.inventory.manager.dto.LowStockAlertSettingsDto;
 import com.inventory.manager.dto.LowStockAlertSettingsUpdateDto;
 import com.inventory.manager.entity.AlertDeliveryStatus;
+import com.inventory.manager.entity.EmailDeliveryStatus;
+import com.inventory.manager.entity.EmailRecipientScope;
 import com.inventory.manager.entity.LowStockAlert;
 import com.inventory.manager.entity.LowStockAlertSettings;
 import com.inventory.manager.event.LowStockDetectedEvent;
 import com.inventory.manager.exception.BadRequestException;
 import com.inventory.manager.repository.LowStockAlertRepository;
 import com.inventory.manager.repository.LowStockAlertSettingsRepository;
+import com.inventory.manager.service.LowStockEmailService.EmailDeliveryResult;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -37,6 +40,7 @@ public class LowStockAlertService {
 
     private final LowStockAlertRepository alertRepository;
     private final LowStockAlertSettingsRepository settingsRepository;
+    private final LowStockEmailService emailService;
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
     private final String defaultWebhookUrl;
@@ -45,11 +49,13 @@ public class LowStockAlertService {
     public LowStockAlertService(
             LowStockAlertRepository alertRepository,
             LowStockAlertSettingsRepository settingsRepository,
+            LowStockEmailService emailService,
             ObjectMapper objectMapper,
             @Value("${app.alerts.webhook-url:}") String defaultWebhookUrl) {
         this(
                 alertRepository,
                 settingsRepository,
+                emailService,
                 objectMapper,
                 HttpClient.newBuilder().connectTimeout(WEBHOOK_TIMEOUT).build(),
                 defaultWebhookUrl
@@ -59,11 +65,13 @@ public class LowStockAlertService {
     LowStockAlertService(
             LowStockAlertRepository alertRepository,
             LowStockAlertSettingsRepository settingsRepository,
+            LowStockEmailService emailService,
             ObjectMapper objectMapper,
             HttpClient httpClient,
             String defaultWebhookUrl) {
         this.alertRepository = alertRepository;
         this.settingsRepository = settingsRepository;
+        this.emailService = emailService;
         this.objectMapper = objectMapper;
         this.httpClient = httpClient;
         this.defaultWebhookUrl = defaultWebhookUrl != null ? defaultWebhookUrl.trim() : "";
@@ -89,6 +97,8 @@ public class LowStockAlertService {
         settings.setEnabled(request.isEnabled());
         settings.setThreshold(request.getThreshold());
         settings.setWebhookUrl(normalizedUrl);
+        settings.setEmailEnabled(request.isEmailEnabled());
+        settings.setEmailScope(request.getEmailScope() != null ? request.getEmailScope() : EmailRecipientScope.ALL_USERS);
         settings.setUpdatedAt(Instant.now());
         LowStockAlertSettings saved = settingsRepository.save(settings);
         return toSettingsDto(saved, resolveWebhookUrl(saved));
@@ -126,6 +136,16 @@ public class LowStockAlertService {
 
         if (webhookUrl != null && !webhookUrl.isBlank()) {
             deliverWebhook(alert, webhookUrl);
+        }
+
+        if (settings.isEmailEnabled() && emailService != null) {
+            EmailDeliveryResult emailResult = emailService.sendLowStockEmail(alert, settings.getEmailScope());
+            alert.setEmailStatus(emailResult.status());
+            alert.setEmailRecipientCount(emailResult.recipientCount());
+            alert.setEmailErrorMessage(emailResult.errorMessage());
+        } else {
+            alert.setEmailStatus(EmailDeliveryStatus.SKIPPED);
+            alert.setEmailRecipientCount(0);
         }
 
         LowStockAlert saved = alertRepository.save(alert);
@@ -234,11 +254,20 @@ public class LowStockAlertService {
     }
 
     private LowStockAlertSettingsDto toSettingsDto(LowStockAlertSettings settings, String effectiveUrl) {
+        EmailRecipientScope scope = settings.getEmailScope() != null
+                ? settings.getEmailScope()
+                : EmailRecipientScope.ALL_USERS;
+        boolean providerConfigured = emailService != null && emailService.isEmailProviderConfigured();
+        int recipientCount = emailService != null ? emailService.resolveRecipientEmails(scope).size() : 0;
         return new LowStockAlertSettingsDto(
                 settings.isEnabled(),
                 settings.getThreshold(),
                 settings.getWebhookUrl(),
                 effectiveUrl != null && !effectiveUrl.isBlank(),
+                settings.isEmailEnabled(),
+                scope,
+                providerConfigured,
+                recipientCount,
                 settings.getUpdatedAt()
         );
     }
@@ -257,6 +286,9 @@ public class LowStockAlertService {
                 alert.getDeliveryStatus(),
                 alert.getHttpStatus(),
                 alert.getErrorMessage(),
+                alert.getEmailStatus(),
+                alert.getEmailRecipientCount(),
+                alert.getEmailErrorMessage(),
                 alert.getCreatedAt()
         );
     }
